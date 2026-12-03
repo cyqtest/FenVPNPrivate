@@ -55,9 +55,12 @@ def main(argv: list[str] | None = None) -> int:
         native_registry.unregister()
         logger.info("native hosts unregistered via CLI, exiting")
         return _EXIT_OK
+    # Registration always advertises the canonical port: a service started on
+    # a custom port (tests, experiments) must never repoint the wrappers that
+    # browser-launched hosts rely on.
     if args.register_hosts:
         try:
-            native_registry.register(service_port=args.port)
+            native_registry.register()
         except FanVPNError as exc:
             logger.error("native host registration failed: %s", exc, exc_info=True)
             return _EXIT_REGISTER_FAILED
@@ -65,7 +68,7 @@ def main(argv: list[str] | None = None) -> int:
         return _EXIT_OK
     if not args.no_register_hosts and paths.is_frozen():
         try:
-            native_registry.register(service_port=args.port)
+            native_registry.register()
         except FanVPNError as exc:
             logger.warning("native host auto-registration skipped: %s", exc)
 

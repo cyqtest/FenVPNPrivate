@@ -335,6 +335,9 @@ class CoreService:
             to_add.append(node)
 
         if not to_add:
+            logger.info(
+                "batch import: no new nodes (skipped=%d failed=%d)", skipped, failed
+            )
             return {"added": 0, "skipped": skipped, "failed": failed}
 
         for node in to_add:

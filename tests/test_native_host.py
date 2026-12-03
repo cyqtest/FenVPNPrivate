@@ -139,12 +139,24 @@ def test_get_state_forwarded(service_url, service) -> None:
     )
     assert envelope["success"] is True, envelope
     assert envelope["data"]["version"]
+    assert envelope["requestId"] == "r1"
 
 
 def test_unknown_action_rejected(service_url, service) -> None:
-    envelope = _host(service_url, service).handle_message({"action": "self_destruct"})
+    envelope = _host(service_url, service).handle_message(
+        {"action": "self_destruct", "requestId": "r2"}
+    )
     assert envelope["success"] is False
     assert envelope["code"] == ErrorCode.INVALID_REQUEST
+    assert envelope["requestId"] == "r2"
+
+
+def test_bad_payload_echoes_request_id(service_url, service) -> None:
+    envelope = _host(service_url, service).handle_message(
+        {"action": "get_state", "payload": "nope", "requestId": "r3"}
+    )
+    assert envelope["success"] is False
+    assert envelope["requestId"] == "r3"
 
 
 def test_non_dict_message_rejected(service_url, service) -> None:

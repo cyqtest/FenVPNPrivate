@@ -193,6 +193,17 @@ class NativeHost:
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             return fail(ErrorCode.SERVICE_UNAVAILABLE, f"core service unreachable: {exc}")
 
+    @staticmethod
+    def _with_request_id(envelope: dict[str, Any], request_id: Any) -> dict[str, Any]:
+        """Echo the client's requestId back: native-client matches replies by it.
+
+        Without the echo the client drops every response and waits out the full
+        request timeout, which makes the popup appear to freeze.
+        """
+        if request_id is None:
+            return envelope
+        return {**envelope, "requestId": request_id}
+
     def handle_message(self, message: Any) -> dict[str, Any]:
         """Validate one decoded message and return the response envelope."""
         if not isinstance(message, dict):
@@ -200,12 +211,17 @@ class NativeHost:
         action = str(message.get("action") or "")
         request_id = message.get("requestId")
         if action not in ACTIONS:
-            return fail(ErrorCode.INVALID_REQUEST, f"unknown action: {action or 'missing'}")
+            return self._with_request_id(
+                fail(ErrorCode.INVALID_REQUEST, f"unknown action: {action or 'missing'}"),
+                request_id,
+            )
         payload = message.get("payload")
         if payload is None:
             payload = {}
         if not isinstance(payload, dict):
-            return fail(ErrorCode.INVALID_REQUEST, "payload must be an object")
+            return self._with_request_id(
+                fail(ErrorCode.INVALID_REQUEST, "payload must be an object"), request_id
+            )
         if action in BROWSER_ACTIONS:
             # Identity comes from the per-browser registration, never from the
             # extension-supplied payload.
@@ -216,9 +232,9 @@ class NativeHost:
         )
         try:
             self._ensure_service()
-            return self._post(action, payload)
+            return self._with_request_id(self._post(action, payload), request_id)
         except FanVPNError as exc:
-            return fail(exc.code, exc.message)
+            return self._with_request_id(fail(exc.code, exc.message), request_id)
 
     # -- stdio loop ------------------------------------------------------------------
     def serve(
