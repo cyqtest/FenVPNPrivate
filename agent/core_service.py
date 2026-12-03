@@ -8,6 +8,7 @@ affected state back so a browser is never left "connected but broken".
 from __future__ import annotations
 
 import secrets
+import shutil
 import threading
 import uuid as uuid_module
 from dataclasses import replace
@@ -15,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from agent import __version__, connectivity
-from agent.config_builder import BROWSER_INBOUNDS, build_config
+from agent.config_builder import BROWSER_INBOUNDS, build_config, build_speedtest_config
 from agent.envelope import fail, ok
 from agent.errors import ErrorCode, FanVPNError
 from agent.logger import get_logger
@@ -33,6 +34,8 @@ SUPPORTED_BROWSERS = ("chrome", "edge")
 _READ_ONLY_ACTIONS = {"get_state", "get_logs"}
 _DEFAULT_TEST_TARGET = ("www.gstatic.com", 80, "/generate_204")
 _MAX_IMPORT_BATCH = 500
+_MAX_SPEEDTEST_NODES = 200
+_SPEEDTEST_PROBE_TIMEOUT = 5.0
 
 #: Every action the Core Service accepts (also the Native Host allowlist).
 ACTIONS = frozenset(
@@ -50,6 +53,7 @@ ACTIONS = frozenset(
         "connect_browser",
         "disconnect_browser",
         "test_browser",
+        "test_nodes",
         "get_logs",
         "shutdown",
     }
@@ -100,6 +104,7 @@ class CoreService:
             "connect_browser": self._connect_browser,
             "disconnect_browser": self._disconnect_browser,
             "test_browser": self._test_browser,
+            "test_nodes": self._test_nodes,
             "get_logs": self._get_logs,
             "shutdown": self._shutdown,
         }
@@ -520,6 +525,67 @@ class CoreService:
             "node_id": node_id,
             "latency_ms": result["latency_ms"],
             "status_line": result.get("status_line", ""),
+        }
+
+    def _test_nodes(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Probe every (or selected) node through a throwaway Xray instance.
+
+        The temp instance binds one SOCKS inbound per node on fresh loopback
+        ports; probes run in parallel. The browser-serving instance is never
+        touched.
+        """
+        nodes = self.storage.list_nodes()
+        node_ids = payload.get("node_ids")
+        if isinstance(node_ids, list) and node_ids:
+            wanted = {str(item) for item in node_ids}
+            nodes = [node for node in nodes if node.id in wanted]
+        if not nodes:
+            raise FanVPNError(ErrorCode.NODE_NOT_FOUND, "no nodes to test")
+        if len(nodes) > _MAX_SPEEDTEST_NODES:
+            raise FanVPNError(
+                ErrorCode.INVALID_REQUEST, f"too many nodes to test: {len(nodes)}"
+            )
+
+        ports = connectivity.allocate_ports(len(nodes))
+        pairs = list(zip(nodes, ports))
+        config = build_speedtest_config(pairs)
+        work_dir = self.runtime_dir / "speedtest"
+        work_dir.mkdir(parents=True, exist_ok=True)
+        manager = XrayManager(
+            self.manager.xray_path,
+            work_dir / "config.json",
+            verify_ports=tuple(ports),
+            start_timeout=20.0,
+        )
+        logger.info("speed test start: %d node(s)", len(nodes))
+        try:
+            if not manager.apply_config(config):
+                raise FanVPNError(
+                    ErrorCode.XRAY_CONFIG_INVALID, "speed test config rejected by xray"
+                )
+            manager.start()
+            host, port, path = self.test_target
+            results = connectivity.test_via_socks_parallel(
+                [(node.id, socks_port) for node, socks_port in pairs],
+                host,
+                port,
+                path=path,
+                timeout=_SPEEDTEST_PROBE_TIMEOUT,
+            )
+        finally:
+            manager.stop()
+        ok_count = sum(1 for result in results if result["ok"])
+        logger.info("speed test done: ok=%d fail=%d", ok_count, len(results) - ok_count)
+        shutil.rmtree(work_dir, ignore_errors=True)
+        return {
+            "results": [
+                {
+                    "node_id": result["node_id"],
+                    "ok": result["ok"],
+                    "latency_ms": result["latency_ms"],
+                }
+                for result in results
+            ]
         }
 
     def _get_logs(self, payload: dict[str, Any]) -> dict[str, Any]:

@@ -23,6 +23,7 @@ const els = {
   nodeList: document.getElementById("node-list"),
   nodesEmpty: document.getElementById("nodes-empty"),
   nodeCount: document.getElementById("node-count"),
+  speedtest: document.getElementById("speedtest"),
   importUri: document.getElementById("import-uri"),
   importBtn: document.getElementById("import-btn"),
   routeSmart: document.getElementById("route-smart"),
@@ -31,6 +32,7 @@ const els = {
 
 let enabled = false;
 let busy = false;
+let speedResults = {}; // node_id -> {ok, latency_ms}; persisted in chrome.storage.local
 
 function showError(message) {
   showBar(message, false);
@@ -70,6 +72,37 @@ function escapeText(target, text) {
   return target;
 }
 
+function sortNodes(nodes) {
+  // Fastest first; timed-out nodes next; untested keep list order at the end.
+  const rankOf = (id) => {
+    const result = speedResults[id];
+    if (!result) return 2;
+    return result.ok ? 0 : 1;
+  };
+  return [...nodes].sort((a, b) => {
+    const ra = rankOf(a.id);
+    const rb = rankOf(b.id);
+    if (ra !== rb) return ra - rb;
+    if (ra === 0) return speedResults[a.id].latency_ms - speedResults[b.id].latency_ms;
+    return 0;
+  });
+}
+
+function latencyBadge(nodeId) {
+  const result = speedResults[nodeId];
+  if (!result) return null;
+  const badge = document.createElement("span");
+  if (result.ok) {
+    badge.className =
+      "latency-badge " + (result.latency_ms < 400 ? "good" : result.latency_ms < 900 ? "mid" : "slow");
+    badge.textContent = `${result.latency_ms}ms`;
+  } else {
+    badge.className = "latency-badge dead";
+    badge.textContent = "超时";
+  }
+  return badge;
+}
+
 function render(state) {
   const browser = state.browsers[FANVPN.browserId];
   const { settings, nodes } = state;
@@ -96,12 +129,12 @@ function render(state) {
   els.routeSmart.classList.toggle("active", settings.route_mode === "smart");
   els.routeGlobal.classList.toggle("active", settings.route_mode !== "smart");
 
-  // node list
+  // node list (sorted by last speed test when available)
   const selectedId = settings.mode === "shared"
     ? settings.shared_node_id
     : browser.node_id;
   els.nodeList.innerHTML = "";
-  for (const node of nodes) {
+  for (const node of sortNodes(nodes)) {
     const li = document.createElement("li");
     li.className = node.id === selectedId ? "node-item selected" : "node-item";
     li.dataset.id = node.id;
@@ -129,10 +162,13 @@ function render(state) {
     del.title = "删除节点";
     del.textContent = "×";
 
-    li.append(radio, info, del);
+    const latency = latencyBadge(node.id);
+    if (latency) li.append(radio, info, latency, del);
+    else li.append(radio, info, del);
     els.nodeList.appendChild(li);
   }
   els.nodeCount.textContent = nodes.length ? `${nodes.length} 个` : "";
+  els.speedtest.hidden = nodes.length === 0;
   els.nodesEmpty.hidden = nodes.length > 0;
 }
 
@@ -224,6 +260,26 @@ els.test.addEventListener("click", (event) => {
   });
 });
 
+els.speedtest.addEventListener("click", () => {
+  if (busy) return;
+  setBusy(true, "一键测速中…");
+  send("testNodes").then((response) => {
+    setBusy(false);
+    if (!response.success) {
+      showError(response.message || "一键测速失败");
+    } else {
+      const results = response.data.results || [];
+      for (const item of results) {
+        speedResults[item.node_id] = { ok: item.ok, latency_ms: item.latency_ms };
+      }
+      chrome.storage.local.set({ speedResults });
+      const okCount = results.filter((item) => item.ok).length;
+      showBar(`测速完成：可用 ${okCount} 个，超时 ${results.length - okCount} 个`, true);
+    }
+    refresh();
+  });
+});
+
 async function importNode() {
   const uris = extractUris(els.importUri.value);
   if (!uris.length) {
@@ -276,6 +332,9 @@ els.importUri.addEventListener("keydown", (event) => {
   }
 });
 
-els.errorClose.addEventListener("click", () => showError(""));
+els.errorClose.addEventListener("click", () => showBar("", false));
 
-refresh();
+chrome.storage.local.get({ speedResults: {} }, (stored) => {
+  speedResults = stored.speedResults || {};
+  refresh();
+});

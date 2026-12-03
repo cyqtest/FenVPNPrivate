@@ -12,6 +12,8 @@
   --accent-soft: #e8effd;
   --ok: #0d8a4f;
   --ok-soft: #e6f4ec;
+  --warn: #a8700a;
+  --warn-soft: #faf3e0;
   --err: #c23934;
   --err-soft: #fbecec;
   --knob: #b9c0cc;
@@ -30,6 +32,8 @@
     --accent-soft: #1c2c4f;
     --ok: #34c07c;
     --ok-soft: #16281e;
+    --warn: #e0a93e;
+    --warn-soft: #332a14;
     --err: #e06c62;
     --err-soft: #321d1d;
     --knob: #3a3f4d;
@@ -296,9 +300,15 @@ body {
 
 .nodes-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   margin-bottom: 6px;
+}
+
+.nodes-head-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .node-list {
@@ -392,12 +402,34 @@ body {
   font-size: 14px;
   padding: 0 4px;
   cursor: pointer;
-  opacity: 0;
-  transition: opacity 0.1s;
 }
 
 .node-item:hover .del {
-  opacity: 1;
+  color: var(--err);
+}
+
+.latency-badge {
+  flex: none;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.latency-badge.good {
+  color: var(--ok);
+  background: var(--ok-soft);
+}
+
+.latency-badge.mid {
+  color: var(--warn);
+  background: var(--warn-soft);
+}
+
+.latency-badge.slow,
+.latency-badge.dead {
+  color: var(--err);
+  background: var(--err-soft);
 }
 
 .del:hover {

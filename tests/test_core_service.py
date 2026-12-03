@@ -251,3 +251,24 @@ def test_import_nodes_requires_uri_list(service) -> None:
     assert envelope["success"] is False
     assert envelope["code"] == ErrorCode.INVALID_REQUEST
     assert service.handle("import_nodes", {})["code"] == ErrorCode.INVALID_REQUEST
+
+
+def test_test_nodes_probes_through_temp_instance(service) -> None:
+    us = service.handle("import_node", {"uri": VLESS_US})["data"]
+    jp = service.handle("import_node", {"uri": VLESS_JP})["data"]
+
+    envelope = service.handle("test_nodes", {})
+    assert envelope["success"] is True, envelope
+    results = {r["node_id"]: r for r in envelope["data"]["results"]}
+    assert set(results) == {us["id"], jp["id"]}
+    # TEST-NET addresses are guaranteed unroutable: probes must fail, not hang.
+    assert all(r["ok"] is False for r in results.values())
+
+    subset = service.handle("test_nodes", {"node_ids": [us["id"]]})
+    assert [r["node_id"] for r in subset["data"]["results"]] == [us["id"]]
+
+
+def test_test_nodes_requires_nodes(service) -> None:
+    envelope = service.handle("test_nodes", {})
+    assert envelope["success"] is False
+    assert envelope["code"] == ErrorCode.NODE_NOT_FOUND

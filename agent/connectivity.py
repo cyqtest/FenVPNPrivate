@@ -5,6 +5,7 @@ from __future__ import annotations
 import socket
 import struct
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 _SOCKS_ERRORS = {
@@ -119,3 +120,41 @@ def probe_via_socks(
         "status_line": status_line,
         "detail": detail,
     }
+
+
+def allocate_ports(count: int, host: str = "127.0.0.1") -> list[int]:
+    """Reserve ``count`` distinct free loopback ports (bind-and-release)."""
+    if count <= 0:
+        return []
+    ports: list[int] = []
+    while len(ports) < count:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind((host, 0))
+            port = sock.getsockname()[1]
+        if port not in ports:
+            ports.append(port)
+    return ports
+
+
+def test_via_socks_parallel(
+    targets: list[tuple[str, int]],
+    target_host: str,
+    target_port: int = 80,
+    *,
+    path: str = "/",
+    timeout: float = 5.0,
+    max_workers: int = 16,
+) -> list[dict[str, Any]]:
+    """Probe ``(node_id, socks_port)`` pairs concurrently; input order preserved."""
+    if not targets:
+        return []
+
+    def run(item: tuple[str, int]) -> dict[str, Any]:
+        node_id, socks_port = item
+        result = probe_via_socks(socks_port, target_host, target_port, path=path, timeout=timeout)
+        result["node_id"] = node_id
+        return result
+
+    workers = min(len(targets), max(1, max_workers))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        return list(pool.map(run, targets))

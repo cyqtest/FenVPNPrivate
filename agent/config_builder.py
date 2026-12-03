@@ -105,3 +105,39 @@ def build_config(
             "rules": _routing_rules(assignments, nodes, route_mode),
         },
     }
+
+
+def build_speedtest_config(pairs: list[tuple[Node, int]]) -> dict[str, Any]:
+    """Build a throwaway config to probe every node through its own inbound.
+
+    One SOCKS inbound per node, each routed (by inboundTag) exclusively to that
+    node's outbound, so all nodes can be probed in parallel through a single
+    temporary Xray instance without touching the browser-serving instance.
+    """
+    if not pairs:
+        raise FanVPNError(ErrorCode.INVALID_REQUEST, "no nodes to test")
+    ports = [port for _node, port in pairs]
+    if len(set(ports)) != len(ports):
+        raise FanVPNError(ErrorCode.INVALID_REQUEST, "speed test ports must be unique")
+
+    inbounds: list[dict[str, Any]] = []
+    rules: list[dict[str, Any]] = []
+    for idx, (node, port) in enumerate(pairs):
+        inbound_tag = f"speedtest-{idx}"
+        inbounds.append(
+            {
+                "tag": inbound_tag,
+                "listen": "127.0.0.1",
+                "port": port,
+                "protocol": "socks",
+                "settings": {"auth": "noauth", "udp": False},
+            }
+        )
+        rules.append({"type": "field", "inboundTag": [inbound_tag], "outboundTag": node.outbound_tag})
+
+    return {
+        # "direct" stays first: unmatched traffic never falls into a node.
+        "outbounds": [{"tag": "direct", "protocol": "freedom"}, *(node.outbound for node, _ in pairs)],
+        "inbounds": inbounds,
+        "routing": {"domainStrategy": "IPIfNonMatch", "rules": rules},
+    }

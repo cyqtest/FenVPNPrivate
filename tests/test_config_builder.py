@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from agent.config_builder import BROWSER_INBOUNDS, build_config
+from agent.config_builder import BROWSER_INBOUNDS, build_config, build_speedtest_config
 from agent.errors import ErrorCode, FanVPNError
 from agent.protocols import parse_node_uri
 
@@ -57,6 +57,25 @@ def test_independent_mode_maps_browsers_separately() -> None:
     tags = {r["inboundTag"][0]: r["outboundTag"] for r in config["routing"]["rules"] if "inboundTag" in r}
     assert tags["chrome-in"] == "node-n1"
     assert tags["edge-in"] == "node-n2"
+
+
+def test_speedtest_config_pairs_inbound_to_node() -> None:
+    config = build_speedtest_config([(_nodes()[0], 40001), (_nodes()[1], 40002)])
+
+    assert [(i["tag"], i["port"], i["listen"]) for i in config["inbounds"]] == [
+        ("speedtest-0", 40001, "127.0.0.1"),
+        ("speedtest-1", 40002, "127.0.0.1"),
+    ]
+    assert config["outbounds"][0]["tag"] == "direct"
+    assert [o["tag"] for o in config["outbounds"][1:]] == ["node-n1", "node-n2"]
+    rules = {r["inboundTag"][0]: r["outboundTag"] for r in config["routing"]["rules"]}
+    assert rules == {"speedtest-0": "node-n1", "speedtest-1": "node-n2"}
+
+
+def test_speedtest_config_rejects_duplicate_ports() -> None:
+    with pytest.raises(FanVPNError) as exc:
+        build_speedtest_config([(_nodes()[0], 40001), (_nodes()[1], 40001)])
+    assert exc.value.code == ErrorCode.INVALID_REQUEST
 
 
 def test_private_direct_rule_always_first() -> None:

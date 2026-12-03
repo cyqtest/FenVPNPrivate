@@ -163,6 +163,11 @@ async function deleteNode(nodeId) {
   return response;
 }
 
+async function testNodes(nodeIds) {
+  const payload = Array.isArray(nodeIds) && nodeIds.length ? { node_ids: nodeIds } : {};
+  return client.call("test_nodes", payload);
+}
+
 async function setRouteMode(routeMode) {
   const response = await client.call("set_route_mode", { route_mode: routeMode });
   if (response && response.success === true) {
@@ -197,6 +202,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     connect: () => connect(),
     disconnect: () => disconnect(),
     test: () => testBrowser(),
+    testNodes: () => testNodes(message.nodeIds),
     selectNode: () => selectNode(message.nodeId),
     importNode: () => importNode(message.uri),
     importNodes: () => importNodes(message.uris),
