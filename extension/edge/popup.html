@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>FanVPN Private</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header>
+    <h1>FanVPN Private</h1>
+    <span id="mode" class="mode">-</span>
+  </header>
+
+  <section class="card">
+    <div class="row">
+      <span>浏览器代理</span>
+      <span id="status" class="status off">未连接</span>
+    </div>
+    <div class="row">
+      <span>当前节点</span>
+      <span id="node">-</span>
+    </div>
+    <div class="row">
+      <span>本地端口</span>
+      <span id="port">-</span>
+    </div>
+  </section>
+
+  <section class="card">
+    <label for="nodes">节点</label>
+    <select id="nodes"></select>
+  </section>
+
+  <section class="actions">
+    <button id="connect" class="primary">连接</button>
+    <button id="disconnect">断开</button>
+    <button id="test">测试节点</button>
+  </section>
+
+  <pre id="test-result" class="result" hidden></pre>
+  <p id="error" class="error" hidden></p>
+
+  <script src="popup.js" type="module"></script>
+</body>
+</html>

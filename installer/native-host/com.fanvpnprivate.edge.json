@@ -1,0 +1,7 @@
+{
+  "name": "com.fanvpnprivate.edge",
+  "description": "FanVPN Private native messaging host (Edge)",
+  "path": "native-host-edge.cmd",
+  "type": "stdio",
+  "allowed_origins": ["chrome-extension://EXTENSION_ID_PLACEHOLDER/"]
+}

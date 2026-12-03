@@ -1,0 +1,168 @@
+// FanVPN Private service worker (Chrome/Edge MV3).
+//
+// MV3 workers sleep: every state we rely on is persisted in
+// chrome.storage.local and re-derived from the Core Service at startup.
+
+import { FANVPN } from "./config.js";
+import { NativeClient } from "./native/native-client.js";
+
+const client = new NativeClient(FANVPN.nativeHostName, FANVPN.requestTimeoutMs);
+
+async function getState() {
+  const response = await client.call("get_state");
+  if (!response || response.success !== true) {
+    throw new Error(response ? response.message : "no response from core service");
+  }
+  return response.data;
+}
+
+async function persist(patch) {
+  await chrome.storage.local.set(patch);
+}
+
+async function applyProxy() {
+  const value = {
+    mode: "fixed_servers",
+    rules: {
+      singleProxy: {
+        scheme: "socks5",
+        host: FANVPN.proxyHost,
+        port: FANVPN.socksPort,
+      },
+      bypassList: ["127.0.0.1", "localhost", "<local>"],
+    },
+  };
+  await chrome.proxy.settings.set({ value, scope: "regular" });
+
+  // Verify the setting actually took effect before reporting success.
+  const current = await chrome.proxy.settings.get({ scope: "regular" });
+  const single = current.value && current.value.rules && current.value.rules.singleProxy;
+  const applied = !!(single && single.host === FANVPN.proxyHost && single.port === FANVPN.socksPort);
+  await persist({ proxyApplied: applied });
+  if (!applied) throw new Error("浏览器代理设置未生效（可能被策略或其他扩展控制）");
+  return applied;
+}
+
+async function clearProxyIfOwned() {
+  const current = await chrome.proxy.settings.get({ scope: "regular" });
+  if (
+    current.levelOfControl === "controlled_by_other_extensions" ||
+    current.levelOfControl === "not_controllable"
+  ) {
+    await persist({ proxyApplied: false });
+    return false;
+  }
+  // Only clear settings that still look like ours; never clobber settings the
+  // user or another extension changed after we took control.
+  const single = current.value && current.value.rules && current.value.rules.singleProxy;
+  const ours = !!(single && single.host === FANVPN.proxyHost && single.port === FANVPN.socksPort);
+  if (!ours) {
+    await persist({ proxyApplied: false });
+    return false;
+  }
+  await chrome.proxy.settings.clear({ scope: "regular" });
+  await persist({ proxyApplied: false });
+  return true;
+}
+
+async function refreshFromCore() {
+  const state = await getState();
+  const browser = state.browsers[FANVPN.browserId];
+  const enabled = !!(browser && browser.enabled);
+  await persist({ state, enabled, lastError: "" });
+  if (enabled) {
+    await applyProxy();
+  } else {
+    await clearProxyIfOwned();
+  }
+  return state;
+}
+
+async function connect() {
+  const response = await client.call("connect_browser");
+  if (!response || response.success !== true) {
+    await persist({ lastError: response ? response.message : "no response from core service" });
+    return response;
+  }
+  let proxyError = "";
+  try {
+    await applyProxy();
+  } catch (error) {
+    proxyError = String(error.message || error);
+    await persist({ lastError: proxyError });
+    await client.call("disconnect_browser");
+    await refreshFromCore();
+    return { success: false, message: proxyError };
+  }
+  const state = await refreshFromCore();
+  return { success: true, data: state };
+}
+
+async function disconnect() {
+  const response = await client.call("disconnect_browser");
+  if (!response || response.success !== true) {
+    await persist({ lastError: response ? response.message : "no response from core service" });
+    return response;
+  }
+  await clearProxyIfOwned();
+  const state = await refreshFromCore();
+  return { success: true, data: state };
+}
+
+async function testBrowser() {
+  const response = await client.call("test_browser");
+  if (response && response.success !== true) {
+    await persist({ lastError: response.message });
+  }
+  return response;
+}
+
+async function selectNode(nodeId) {
+  const state = await getState();
+  const action =
+    state.settings.mode === "shared" ? "set_shared_node" : "set_browser_node";
+  const response = await client.call(action, { node_id: nodeId });
+  if (response && response.success === true) {
+    await refreshFromCore();
+  }
+  return response;
+}
+
+async function uiState() {
+  await refreshFromCore();
+  const stored = await chrome.storage.local.get({
+    state: null,
+    enabled: false,
+    lastError: "",
+    proxyApplied: false,
+  });
+  return stored;
+}
+
+chrome.runtime.onInstalled.addListener(() => {
+  refreshFromCore().catch(() => {});
+});
+chrome.runtime.onStartup.addListener(() => {
+  // Re-derive proxy state after browser restart; the service worker may have
+  // lost everything in memory.
+  refreshFromCore().catch(() => {});
+});
+
+chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  const handlers = {
+    "ui-state": () => uiState(),
+    connect: () => connect(),
+    disconnect: () => disconnect(),
+    test: () => testBrowser(),
+    selectNode: () => selectNode(message.nodeId),
+  };
+  const handler = handlers[message && message.type];
+  if (!handler) {
+    sendResponse({ success: false, message: `unknown message: ${message && message.type}` });
+    return false;
+  }
+  handler()
+    .then((data) => sendResponse({ success: true, data }))
+    .catch((error) => sendResponse({ success: false, message: String(error.message || error) }));
+  return true; // keep the channel open for the async response
+});

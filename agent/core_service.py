@@ -33,6 +33,26 @@ SUPPORTED_BROWSERS = ("chrome", "edge")
 _READ_ONLY_ACTIONS = {"get_state", "get_logs"}
 _DEFAULT_TEST_TARGET = ("www.gstatic.com", 80, "/generate_204")
 
+#: Every action the Core Service accepts (also the Native Host allowlist).
+ACTIONS = frozenset(
+    {
+        "get_state",
+        "add_node",
+        "update_node",
+        "delete_node",
+        "import_node",
+        "set_mode",
+        "set_shared_node",
+        "set_route_mode",
+        "set_browser_node",
+        "connect_browser",
+        "disconnect_browser",
+        "test_browser",
+        "get_logs",
+        "shutdown",
+    }
+)
+
 
 class CoreService:
     """Owns storage + XrayManager and exposes the action API."""
@@ -82,6 +102,14 @@ class CoreService:
         }
 
     # -- lifecycle ----------------------------------------------------------
+    def restore(self) -> None:
+        """Re-apply persisted assignments at startup (best effort)."""
+        try:
+            with self._lock:
+                self._sync_xray()
+        except FanVPNError as exc:
+            logger.error("failed to restore proxy state: %s", exc.message)
+
     def close(self) -> None:
         """Stop Xray and release the database."""
         with self._lock:

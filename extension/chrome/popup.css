@@ -1,0 +1,116 @@
+body {
+  width: 300px;
+  margin: 0;
+  padding: 12px;
+  font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+  font-size: 13px;
+  color: #1f2430;
+  background: #f5f6fa;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+h1 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.mode {
+  color: #5b6270;
+  font-size: 12px;
+}
+
+.card {
+  background: #ffffff;
+  border: 1px solid #e3e6ee;
+  border-radius: 8px;
+  padding: 10px;
+  margin-bottom: 10px;
+}
+
+.row {
+  display: flex;
+  justify-content: space-between;
+  padding: 3px 0;
+}
+
+.row span:first-child {
+  color: #5b6270;
+}
+
+.status.on {
+  color: #0d8a4f;
+  font-weight: 600;
+}
+
+.status.off {
+  color: #b3b9c4;
+  font-weight: 600;
+}
+
+label {
+  display: block;
+  margin-bottom: 4px;
+  color: #5b6270;
+}
+
+select {
+  width: 100%;
+  padding: 4px;
+  border: 1px solid #d5d9e2;
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+}
+
+button {
+  flex: 1;
+  padding: 7px 0;
+  border: 1px solid #d5d9e2;
+  border-radius: 6px;
+  background: #ffffff;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+button.primary {
+  background: #2464eb;
+  border-color: #2464eb;
+  color: #ffffff;
+}
+
+button.primary:disabled {
+  background: #9db8f2;
+  border-color: #9db8f2;
+}
+
+.result {
+  background: #eef7f1;
+  color: #0d8a4f;
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.error {
+  color: #c23934;
+  font-size: 12px;
+  margin: 8px 0 0;
+  white-space: pre-wrap;
+  word-break: break-all;
+}

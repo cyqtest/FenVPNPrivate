@@ -36,8 +36,11 @@ def get_logger(name: str) -> logging.Logger:
     return logging.getLogger(name)
 
 
-def configure_logging(log_dir: Path, level: int = logging.INFO) -> None:
-    """Configure console + rotating file logging exactly once."""
+def configure_logging(log_dir: Path, level: int = logging.INFO, console: bool = True) -> None:
+    """Configure console + rotating file logging exactly once.
+
+    ``console=False`` keeps stdout/stderr clean for stdio-based hosts.
+    """
     root = logging.getLogger()
     if any(getattr(handler, "name", "") == _LOGGER_MARKER for handler in root.handlers):
         return
@@ -56,11 +59,12 @@ def configure_logging(log_dir: Path, level: int = logging.INFO) -> None:
     file_handler.setFormatter(formatter)
     file_handler.addFilter(redaction)
 
-    console_handler = logging.StreamHandler()
-    console_handler.set_name(_LOGGER_MARKER)
-    console_handler.setFormatter(formatter)
-    console_handler.addFilter(redaction)
-
     root.setLevel(level)
-    root.addHandler(console_handler)
     root.addHandler(file_handler)
+
+    if console:
+        console_handler = logging.StreamHandler()
+        console_handler.set_name(_LOGGER_MARKER)
+        console_handler.setFormatter(formatter)
+        console_handler.addFilter(redaction)
+        root.addHandler(console_handler)

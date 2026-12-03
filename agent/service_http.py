@@ -171,12 +171,17 @@ def make_server(
     allowed_origins: tuple[str, ...] = (),
     requests_per_minute: int = 120,
 ) -> ThreadingHTTPServer:
-    """Create (not start) the local API server bound to 127.0.0.1."""
+    """Create (not start) the local API server bound to 127.0.0.1.
+
+    The bearer token is created/loaded before binding so a client that sees the
+    port open can immediately read the token file.
+    """
     if host not in ("127.0.0.1", "localhost"):
         raise ValueError("the Core Service API must bind to 127.0.0.1")
+    token = service.get_token()
     server = ThreadingHTTPServer((host, port), ServiceHTTPRequestHandler)
     server.service = service  # type: ignore[attr-defined]
-    server.token = service.get_token()  # type: ignore[attr-defined]
+    server.token = token  # type: ignore[attr-defined]
     server.allowed_origins = tuple(allowed_origins)  # type: ignore[attr-defined]
     server.rate_limiter = _RateLimiter(requests_per_minute)  # type: ignore[attr-defined]
     server.daemon_threads = True
