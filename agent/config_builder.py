@@ -17,16 +17,16 @@ BROWSER_INBOUNDS: dict[str, tuple[str, int]] = {
 }
 
 
-def _inbounds() -> list[dict[str, Any]]:
+def _inbounds(port_map: dict[str, int]) -> list[dict[str, Any]]:
     return [
         {
             "tag": tag,
             "listen": "127.0.0.1",
-            "port": port,
+            "port": port_map[browser],
             "protocol": "socks",
             "settings": {"auth": "noauth", "udp": True},
         }
-        for tag, port in BROWSER_INBOUNDS.values()
+        for browser, (tag, _default_port) in BROWSER_INBOUNDS.items()
     ]
 
 
@@ -70,18 +70,35 @@ def build_config(
     assignments: dict[str, str],
     *,
     route_mode: str = "global",
+    ports: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     """Build a full Xray config for the given nodes and browser assignments.
 
     ``assignments`` maps browser id ("chrome"/"edge"/"firefox") to node id.
-    Pure function: raises :class:`FanVPNError` on invalid input, otherwise the
-    returned dict is JSON-serializable and accepted by ``xray run -test``.
+    ``ports`` optionally overrides the per-browser local SOCKS ports (used by
+    tests to avoid colliding with real listeners). Pure function: raises
+    :class:`FanVPNError` on invalid input, otherwise the returned dict is
+    JSON-serializable and accepted by ``xray run -test``.
     """
     if route_mode not in ROUTE_MODES:
         raise FanVPNError(ErrorCode.INVALID_REQUEST, f"unsupported route mode: {route_mode}")
 
+    resolved_ports = {
+        browser: default_port for browser, (_tag, default_port) in BROWSER_INBOUNDS.items()
+    }
+    if ports:
+        unknown = set(ports) - set(BROWSER_INBOUNDS)
+        if unknown:
+            raise FanVPNError(ErrorCode.INVALID_REQUEST, f"unknown browsers: {sorted(unknown)}")
+        resolved_ports.update(ports)
+    if len(set(resolved_ports.values())) != len(resolved_ports):
+        raise FanVPNError(ErrorCode.INVALID_REQUEST, "inbound ports must be unique")
+    for port in resolved_ports.values():
+        if not 1 <= int(port) <= 65535:
+            raise FanVPNError(ErrorCode.INVALID_REQUEST, f"invalid inbound port: {port}")
+
     return {
-        "inbounds": _inbounds(),
+        "inbounds": _inbounds(resolved_ports),
         "outbounds": [*_base_outbounds(), *(node.outbound for node in nodes)],
         "routing": {
             "domainStrategy": "IPIfNonMatch",

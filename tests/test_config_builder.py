@@ -96,3 +96,22 @@ def test_unknown_route_mode_raises() -> None:
     with pytest.raises(FanVPNError) as exc:
         build_config([], {}, route_mode="bogus")
     assert exc.value.code is ErrorCode.INVALID_REQUEST
+
+
+def test_ports_override_and_validation() -> None:
+    config = build_config(
+        [], {}, ports={"chrome": 20000, "edge": 20001, "firefox": 20002}
+    )
+    assert [(inbound["tag"], inbound["port"]) for inbound in config["inbounds"]] == [
+        ("chrome-in", 20000),
+        ("edge-in", 20001),
+        ("firefox-in", 20002),
+    ]
+
+    with pytest.raises(FanVPNError) as exc:
+        build_config([], {}, ports={"safari": 1})
+    assert exc.value.code is ErrorCode.INVALID_REQUEST
+
+    with pytest.raises(FanVPNError) as exc:
+        build_config([], {}, ports={"chrome": 20000, "edge": 20000})
+    assert exc.value.code is ErrorCode.INVALID_REQUEST

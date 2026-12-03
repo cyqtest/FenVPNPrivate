@@ -131,3 +131,65 @@ def parse_node_uri(
 
         return parse_vmess(uri, resolved_id, name=name)
     raise invalid(f"unsupported protocol: {scheme}")
+
+
+def build_node_from_fields(fields: dict[str, Any], node_id: str) -> Node:
+    """Build a :class:`Node` from structured form fields (manual add flow)."""
+    protocol = str(fields.get("protocol") or "").lower()
+    server = require(str(fields.get("server") or ""), "server")
+    try:
+        port = int(fields.get("port"))
+    except (TypeError, ValueError) as exc:
+        raise invalid("invalid port") from exc
+
+    params = {
+        "host": str(fields.get("host") or ""),
+        "path": str(fields.get("path") or ""),
+        "sni": str(fields.get("sni") or ""),
+        "alpn": str(fields.get("alpn") or ""),
+        "fp": str(fields.get("fp") or ""),
+        "headerType": str(fields.get("headerType") or ""),
+        "serviceName": str(fields.get("serviceName") or ""),
+        "sid": str(fields.get("sid") or ""),
+        "spx": str(fields.get("spx") or ""),
+    }
+    stream = build_stream_settings(
+        str(fields.get("network") or "tcp"),
+        str(fields.get("security") or "none").lower(),
+        params,
+    )
+
+    if protocol == "vless":
+        user: dict[str, Any] = {
+            "id": require(str(fields.get("uuid") or ""), "uuid"),
+            "encryption": str(fields.get("encryption") or "none"),
+        }
+        if fields.get("flow"):
+            user["flow"] = str(fields["flow"])
+    elif protocol == "vmess":
+        try:
+            alter_id = int(fields.get("alterId") or 0)
+        except (TypeError, ValueError) as exc:
+            raise invalid("invalid alterId") from exc
+        user = {
+            "id": require(str(fields.get("uuid") or fields.get("id") or ""), "uuid"),
+            "alterId": alter_id,
+            "security": str(fields.get("cipher") or "auto"),
+        }
+    else:
+        raise invalid(f"unsupported protocol: {protocol}")
+
+    outbound: dict[str, Any] = {
+        "tag": f"node-{node_id}",
+        "protocol": protocol,
+        "settings": {"vnext": [{"address": server, "port": port, "users": [user]}]},
+        "streamSettings": stream,
+    }
+    return Node(
+        id=node_id,
+        name=str(fields.get("name") or "") or server,
+        protocol=protocol,
+        server=server,
+        port=port,
+        outbound=outbound,
+    )

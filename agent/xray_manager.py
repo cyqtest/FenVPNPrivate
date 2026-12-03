@@ -24,7 +24,9 @@ logger = get_logger(__name__)
 
 _CREATE_NO_WINDOW = 0x08000000
 _CREATE_NEW_PROCESS_GROUP = 0x200
-_GRACEFUL_STOP_TIMEOUT = 5.0
+# Xray 26.11.9 spawned with CREATE_NO_WINDOW does not consume console events;
+# we still try the graceful signal first but bound the wait before killing.
+_GRACEFUL_STOP_TIMEOUT = 2.0
 
 
 def _write_json(path: Path, config: dict[str, Any]) -> None:

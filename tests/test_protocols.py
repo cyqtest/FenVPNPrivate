@@ -7,6 +7,7 @@ import pytest
 
 from agent.errors import ErrorCode, FanVPNError
 from agent.protocols import parse_node_uri
+from agent.protocols.base import build_node_from_fields
 
 VLESS_WS_TLS = (
     "vless://11111111-1111-1111-1111-111111111111@example.com:443"
@@ -112,3 +113,66 @@ def test_reality_requires_public_key() -> None:
         parse_node_uri(uri, node_id="bad")
     assert exc.value.code is ErrorCode.NODE_INVALID
     assert "pbk" in str(exc.value)
+
+
+def test_build_vless_from_fields() -> None:
+    node = build_node_from_fields(
+        {
+            "protocol": "vless",
+            "name": "Manual",
+            "server": "a.example.com",
+            "port": 443,
+            "uuid": "aaaaaaaa-1111-1111-1111-111111111111",
+            "network": "ws",
+            "security": "tls",
+            "sni": "a.example.com",
+            "host": "a.example.com",
+            "path": "/p",
+        },
+        node_id="m1",
+    )
+
+    assert node.protocol == "vless"
+    assert node.name == "Manual"
+    stream = node.outbound["streamSettings"]
+    assert stream["wsSettings"] == {"path": "/p", "host": "a.example.com"}
+    assert stream["tlsSettings"]["serverName"] == "a.example.com"
+    assert node.outbound["settings"]["vnext"][0]["users"][0]["id"] == (
+        "aaaaaaaa-1111-1111-1111-111111111111"
+    )
+
+
+def test_build_vmess_from_fields() -> None:
+    node = build_node_from_fields(
+        {
+            "protocol": "vmess",
+            "server": "b.example.com",
+            "port": 8443,
+            "uuid": "bbbbbbbb-2222-2222-2222-222222222222",
+            "alterId": 64,
+            "cipher": "aes-128-gcm",
+            "network": "tcp",
+        },
+        node_id="m2",
+    )
+    user = node.outbound["settings"]["vnext"][0]["users"][0]
+    assert user == {
+        "id": "bbbbbbbb-2222-2222-2222-222222222222",
+        "alterId": 64,
+        "security": "aes-128-gcm",
+    }
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"protocol": "trojan", "server": "x", "port": 1, "uuid": "u"},
+        {"protocol": "vless", "server": "x", "port": 1},
+        {"protocol": "vless", "uuid": "u", "port": 1},
+        {"protocol": "vless", "uuid": "u", "server": "x", "port": "abc"},
+    ],
+)
+def test_build_node_from_fields_rejects_invalid(fields: dict) -> None:
+    with pytest.raises(FanVPNError) as exc:
+        build_node_from_fields(fields, node_id="bad")
+    assert exc.value.code is ErrorCode.NODE_INVALID

@@ -1,0 +1,227 @@
+"""Core Service integration tests (real Xray, offline-safe targets)."""
+
+import socket
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+from agent import connectivity
+from agent.core_service import CoreService
+from agent.errors import ErrorCode
+
+ROOT = Path(__file__).resolve().parents[1]
+XRAY = ROOT / "Xray-windows-64" / "xray.exe"
+
+pytestmark = [
+    pytest.mark.skipif(sys.platform != "win32", reason="Windows-only"),
+    pytest.mark.skipif(not XRAY.exists(), reason="bundled xray.exe not found"),
+]
+
+# TEST-NET addresses: syntactically valid, guaranteed unroutable.
+VLESS_US = (
+    "vless://11111111-1111-1111-1111-111111111111@203.0.113.10:443"
+    "?encryption=none&security=tls&type=tcp#US"
+)
+VLESS_JP = (
+    "vless://22222222-2222-2222-2222-222222222222@203.0.113.20:443"
+    "?encryption=none&security=tls&type=tcp#JP"
+)
+
+
+class _Target204(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:  # noqa: N802
+        self.send_response(204)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def log_message(self, *args: object) -> None:
+        pass
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+@pytest.fixture
+def target_port():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Target204)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield server.server_address[1]
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.fixture
+def service(tmp_path, target_port):
+    svc = CoreService(
+        data_dir=tmp_path / "data",
+        xray_path=XRAY,
+        runtime_dir=tmp_path / "runtime",
+        inbound_ports={
+            "chrome": _free_port(),
+            "edge": _free_port(),
+            "firefox": _free_port(),
+        },
+        test_target=("127.0.0.1", target_port, "/"),
+    )
+    yield svc
+    svc.close()
+
+
+def test_token_persists_across_instances(tmp_path) -> None:
+    first = CoreService(data_dir=tmp_path / "d1", xray_path=XRAY)
+    token = first.get_token()
+    first.close()
+
+    second = CoreService(data_dir=tmp_path / "d1", xray_path=XRAY)
+    assert second.get_token() == token
+    second.close()
+
+
+def test_import_node_and_state_shape(service) -> None:
+    envelope = service.handle("import_node", {"uri": VLESS_US})
+    assert envelope["success"] is True, envelope
+    assert envelope["data"]["protocol"] == "vless"
+
+    state = service.handle("get_state", {})["data"]
+    assert len(state["nodes"]) == 1
+    assert set(state["nodes"][0]) == {"id", "name", "protocol", "server", "port"}
+    assert state["browsers"]["chrome"]["enabled"] is False
+    assert state["settings"]["route_mode"] == "global"
+    assert state["xray"]["running"] is False
+
+
+def test_add_node_from_fields(service) -> None:
+    envelope = service.handle(
+        "add_node",
+        {
+            "protocol": "vless",
+            "name": "Manual",
+            "server": "a.example.com",
+            "port": 443,
+            "uuid": "aaaaaaaa-1111-1111-1111-111111111111",
+            "network": "ws",
+            "security": "tls",
+            "sni": "a.example.com",
+            "host": "a.example.com",
+            "path": "/p",
+        },
+    )
+    assert envelope["success"] is True, envelope
+    assert envelope["data"]["name"] == "Manual"
+
+
+def test_delete_node_in_use_rejected(service) -> None:
+    node = service.handle("import_node", {"uri": VLESS_US})["data"]
+    assert service.handle("set_shared_node", {"node_id": node["id"]})["success"] is True
+
+    envelope = service.handle("delete_node", {"id": node["id"]})
+    assert envelope["success"] is False
+    assert envelope["code"] == ErrorCode.NODE_IN_USE
+
+
+def test_unknown_action_and_browsers(service) -> None:
+    assert service.handle("bogus", {})["code"] == ErrorCode.INVALID_REQUEST
+    assert (
+        service.handle("connect_browser", {"browser": "firefox"})["code"]
+        == ErrorCode.BROWSER_NOT_SUPPORTED
+    )
+    assert (
+        service.handle("connect_browser", {"browser": "safari"})["code"]
+        == ErrorCode.INVALID_REQUEST
+    )
+
+
+def test_connect_requires_a_node(service) -> None:
+    envelope = service.handle("connect_browser", {"browser": "chrome"})
+    assert envelope["success"] is False
+    assert envelope["code"] == ErrorCode.NODE_NOT_FOUND
+
+
+def test_connect_disconnect_lifecycle(service) -> None:
+    node = service.handle("import_node", {"uri": VLESS_US})["data"]
+    assert service.handle("set_shared_node", {"node_id": node["id"]})["success"] is True
+
+    envelope = service.handle("connect_browser", {"browser": "chrome"})
+    assert envelope["success"] is True, envelope
+    state = service.handle("get_state", {})["data"]
+    assert state["browsers"]["chrome"]["enabled"] is True
+    assert state["xray"]["running"] is True
+    assert connectivity.is_port_open(service.inbound_ports["chrome"])
+
+    envelope = service.handle("disconnect_browser", {"browser": "chrome"})
+    assert envelope["data"]["enabled"] is False
+    state = service.handle("get_state", {})["data"]
+    assert state["xray"]["running"] is False
+    assert state["browsers"]["chrome"]["last_status"] == "disconnected"
+
+
+def test_connect_rolls_back_on_sync_failure(service, monkeypatch) -> None:
+    node = service.handle("import_node", {"uri": VLESS_US})["data"]
+    assert service.handle("set_shared_node", {"node_id": node["id"]})["success"] is True
+    monkeypatch.setattr(service.manager, "apply_config", lambda config: False)
+
+    envelope = service.handle("connect_browser", {"browser": "chrome"})
+    assert envelope["success"] is False
+    assert envelope["code"] == ErrorCode.XRAY_CONFIG_INVALID
+
+    state = service.handle("get_state", {})["data"]
+    assert state["browsers"]["chrome"]["enabled"] is False
+    assert state["browsers"]["chrome"]["last_status"] == "failed"
+
+
+def test_independent_mode_maps_two_browsers(service) -> None:
+    us = service.handle("import_node", {"uri": VLESS_US})["data"]
+    jp = service.handle("import_node", {"uri": VLESS_JP})["data"]
+
+    assert service.handle("set_mode", {"mode": "independent"})["success"] is True
+    assert service.handle("set_browser_node", {"browser": "chrome", "node_id": us["id"]})["success"]
+    assert service.handle("set_browser_node", {"browser": "edge", "node_id": jp["id"]})["success"]
+    assert service.handle("connect_browser", {"browser": "chrome"})["success"] is True
+    assert service.handle("connect_browser", {"browser": "edge"})["success"] is True
+
+    state = service.handle("get_state", {})["data"]
+    assert state["browsers"]["chrome"]["node_name"] == "US"
+    assert state["browsers"]["edge"]["node_name"] == "JP"
+
+    service.handle("disconnect_browser", {"browser": "chrome"})
+    service.handle("disconnect_browser", {"browser": "edge"})
+
+
+def test_smart_and_global_route_modes(service) -> None:
+    service.handle("import_node", {"uri": VLESS_US})
+    assert service.handle("set_route_mode", {"route_mode": "smart"})["success"] is True
+    assert service.handle("get_state", {})["data"]["settings"]["route_mode"] == "smart"
+    assert service.handle("set_route_mode", {"route_mode": "bogus"})["success"] is False
+
+
+def test_test_browser_requires_connection(service) -> None:
+    envelope = service.handle("test_browser", {"browser": "chrome"})
+    assert envelope["code"] == ErrorCode.INVALID_REQUEST
+
+
+def test_test_browser_reports_dead_node(service) -> None:
+    node = service.handle("import_node", {"uri": VLESS_US})["data"]
+    assert service.handle("set_shared_node", {"node_id": node["id"]})["success"] is True
+    assert service.handle("connect_browser", {"browser": "chrome"})["success"] is True
+
+    # A public target is routed through the node (private targets match the
+    # geoip:private -> direct rule first and would bypass the node entirely).
+    service.test_target = ("203.0.113.99", 80, "/")
+    envelope = service.handle("test_browser", {"browser": "chrome"})
+    assert envelope["success"] is False
+    assert envelope["code"] == ErrorCode.PROXY_TEST_FAILED
+
+    service.handle("disconnect_browser", {"browser": "chrome"})
+
+
+def test_get_logs_records_operations(service) -> None:
+    service.handle("import_node", {"uri": VLESS_US})
+    logs = service.handle("get_logs", {"limit": 10})["data"]["logs"]
+    assert logs and logs[0]["operation"] == "import_node"
+    assert logs[0]["result"] == "success"
