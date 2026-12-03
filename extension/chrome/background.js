@@ -35,7 +35,8 @@ async function applyProxy() {
   await chrome.proxy.settings.set({ value, scope: "regular" });
 
   // Verify the setting actually took effect before reporting success.
-  const current = await chrome.proxy.settings.get({ scope: "regular" });
+  // Note: only set() accepts "scope"; get() must be called with empty details.
+  const current = await chrome.proxy.settings.get({});
   const single = current.value && current.value.rules && current.value.rules.singleProxy;
   const applied = !!(single && single.host === FANVPN.proxyHost && single.port === FANVPN.socksPort);
   await persist({ proxyApplied: applied });
@@ -44,7 +45,9 @@ async function applyProxy() {
 }
 
 async function clearProxyIfOwned() {
-  const current = await chrome.proxy.settings.get({ scope: "regular" });
+  // get()/clear() reject "scope" in details; set() is the only caller that
+  // declares the (regular) scope it writes.
+  const current = await chrome.proxy.settings.get({});
   if (
     current.levelOfControl === "controlled_by_other_extensions" ||
     current.levelOfControl === "not_controllable"
@@ -60,7 +63,7 @@ async function clearProxyIfOwned() {
     await persist({ proxyApplied: false });
     return false;
   }
-  await chrome.proxy.settings.clear({ scope: "regular" });
+  await chrome.proxy.settings.clear({});
   await persist({ proxyApplied: false });
   return true;
 }
