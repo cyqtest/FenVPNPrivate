@@ -33,8 +33,13 @@ let enabled = false;
 let busy = false;
 
 function showError(message) {
+  showBar(message, false);
+}
+
+function showBar(message, ok) {
   els.errorText.textContent = message || "";
   els.errorBar.hidden = !message;
+  els.errorBar.classList.toggle("success", !!ok);
 }
 
 function setBusy(b, label) {
@@ -220,26 +225,55 @@ els.test.addEventListener("click", (event) => {
 });
 
 async function importNode() {
-  const uri = els.importUri.value.trim();
-  if (!uri) {
-    showError("请先粘贴 vless:// 或 vmess:// 链接");
+  const uris = extractUris(els.importUri.value);
+  if (!uris.length) {
+    showError("未识别到节点：请粘贴 vless://、vmess:// 链接或 Base64 订阅内容");
     return;
   }
-  setBusy(true, "添加中…");
-  const response = await send("importNode", { uri });
+  setBusy(true, uris.length > 1 ? `导入 ${uris.length} 条中…` : "导入中…");
+  const response = await send("importNodes", { uris });
   setBusy(false);
   if (!response.success) {
-    showError(response.message || "导入失败，请检查链接格式");
+    showError(response.message || "导入失败，请检查内容格式");
     return;
   }
+  const { added, skipped, failed } = response.data;
   els.importUri.value = "";
-  showError("");
+  if (!added && !failed) {
+    showBar(`没有新节点：${skipped} 个重复已跳过`, true);
+  } else {
+    const parts = [`已导入 ${added} 个节点`];
+    if (skipped) parts.push(`跳过重复 ${skipped} 个`);
+    if (failed) parts.push(`失败 ${failed} 个`);
+    showBar(parts.join("，"), true);
+  }
   await refresh();
+}
+
+// Accept a single link, multiple lines, or a whole base64 subscription blob.
+function extractUris(text) {
+  let content = (text || "").trim();
+  if (!content) return [];
+  if (!content.includes("://")) {
+    try {
+      const binary = atob(content.replace(/\s+/g, ""));
+      content = new TextDecoder().decode(Uint8Array.from(binary, (ch) => ch.charCodeAt(0)));
+    } catch (_err) {
+      return [];
+    }
+  }
+  return content
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => /^(vless|vmess):\/\//i.test(line));
 }
 
 els.importBtn.addEventListener("click", importNode);
 els.importUri.addEventListener("keydown", (event) => {
-  if (event.key === "Enter") importNode();
+  if (event.key === "Enter" && !event.shiftKey) {
+    event.preventDefault();
+    importNode();
+  }
 });
 
 els.errorClose.addEventListener("click", () => showError(""));

@@ -32,9 +32,10 @@ FanVPNPrivate-Portable/
    - Chrome：`kpeebmgeingaflmmcahkfajhnnncmbfc`
    - Edge：`fnoichlcijnfaggamomhciamjiebbpma`
 5. 点击浏览器工具栏的 FanVPN 图标：
-   - 先「添加节点」——粘贴 `vless://` 或 `vmess://` 链接导入；
-   - 选择共享节点（或切换浏览器独立节点模式）；
-   - 「连接」后 popup 显示已连接即可；「测试节点」可验证连通性。
+   - 「导入」框里粘贴 `vless://`/`vmess://` 链接，或**整段 Base64 订阅内容**
+     （一次导入全部节点，自动跳过重复）；
+   - 点选节点；共享/独立模式在分段按钮上切换；
+   - 点击顶部大开关连接；「测速」验证连通性。
 
 Core Service 会在扩展首次调用时自动启动，并在每次启动时自动注册 Native Messaging
 宿主；也可以手动双击 `CoreService.exe` 提前启动（重复双击不会启动第二个实例）。

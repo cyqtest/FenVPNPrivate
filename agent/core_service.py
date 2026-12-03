@@ -32,6 +32,7 @@ logger = get_logger(__name__)
 SUPPORTED_BROWSERS = ("chrome", "edge")
 _READ_ONLY_ACTIONS = {"get_state", "get_logs"}
 _DEFAULT_TEST_TARGET = ("www.gstatic.com", 80, "/generate_204")
+_MAX_IMPORT_BATCH = 500
 
 #: Every action the Core Service accepts (also the Native Host allowlist).
 ACTIONS = frozenset(
@@ -41,6 +42,7 @@ ACTIONS = frozenset(
         "update_node",
         "delete_node",
         "import_node",
+        "import_nodes",
         "set_mode",
         "set_shared_node",
         "set_route_mode",
@@ -90,6 +92,7 @@ class CoreService:
             "update_node": self._update_node,
             "delete_node": self._delete_node,
             "import_node": self._import_node,
+            "import_nodes": self._import_nodes,
             "set_mode": self._set_mode,
             "set_shared_node": self._set_shared_node,
             "set_route_mode": self._set_route_mode,
@@ -288,6 +291,68 @@ class CoreService:
         name = payload.get("name")
         node = parse_node_uri(uri, name=name if isinstance(name, str) and name else None)
         return self._store_node(node)
+
+    @staticmethod
+    def _node_identity(node: Node) -> tuple[str, str, int, str]:
+        """Duplicate key across imports: protocol + server + port + user id."""
+        settings = node.outbound.get("settings", {}).get("vnext", [{}])[0]
+        user = (settings.get("users") or [{}])[0]
+        return (node.protocol, node.server, node.port, str(user.get("id", "")))
+
+    def _import_nodes(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Import many node URIs in one transaction (subscription paste).
+
+        Invalid URIs count as ``failed``; duplicates (already stored or within
+        the batch) count as ``skipped``. The config is regenerated once; on
+        failure every node added by this call is removed again.
+        """
+        uris = payload.get("uris")
+        if not isinstance(uris, list) or not uris:
+            raise FanVPNError(ErrorCode.INVALID_REQUEST, "missing uris")
+        if len(uris) > _MAX_IMPORT_BATCH:
+            raise FanVPNError(ErrorCode.INVALID_REQUEST, f"too many uris: {len(uris)}")
+
+        existing = {self._node_identity(node) for node in self.storage.list_nodes()}
+        seen: set[tuple[str, str, int, str]] = set()
+        to_add: list[Node] = []
+        skipped = 0
+        failed = 0
+        for uri in uris:
+            text = str(uri or "").strip()
+            if not text:
+                continue
+            try:
+                node = parse_node_uri(text)
+            except FanVPNError as exc:
+                logger.info("batch import skipped invalid uri: %s", exc.message)
+                failed += 1
+                continue
+            key = self._node_identity(node)
+            if key in existing or key in seen:
+                skipped += 1
+                continue
+            seen.add(key)
+            to_add.append(node)
+
+        if not to_add:
+            return {"added": 0, "skipped": skipped, "failed": failed}
+
+        for node in to_add:
+            self.storage.add_node(node)
+        try:
+            self._sync_xray()
+        except FanVPNError:
+            for node in to_add:
+                self.storage.delete_node(node.id)
+            try:
+                self._sync_xray()
+            except FanVPNError:
+                logger.error("rollback sync failed after batch import", exc_info=True)
+            raise
+        logger.info(
+            "batch import: added=%d skipped=%d failed=%d", len(to_add), skipped, failed
+        )
+        return {"added": len(to_add), "skipped": skipped, "failed": failed}
 
     def _store_node(self, node: Node) -> dict[str, Any]:
         self.storage.add_node(node)

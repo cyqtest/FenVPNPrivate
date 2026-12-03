@@ -63,6 +63,12 @@ body {
   word-break: break-all;
 }
 
+.error-bar.success {
+  background: var(--ok-soft);
+  color: var(--ok);
+  border-color: var(--ok);
+}
+
 .error-text {
   flex: 1;
 }
@@ -423,18 +429,26 @@ body {
   margin-top: 8px;
 }
 
-.import input {
+.import input,
+.import textarea {
   flex: 1;
   min-width: 0;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--card);
   color: var(--text);
+  font-family: inherit;
   font-size: 12px;
   padding: 7px 9px;
 }
 
-.import input:focus {
+.import textarea {
+  resize: none;
+  line-height: 1.4;
+}
+
+.import input:focus,
+.import textarea:focus {
   outline: none;
   border-color: var(--accent);
 }

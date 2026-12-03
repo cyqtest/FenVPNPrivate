@@ -136,6 +136,14 @@ async function importNode(uri) {
   return response;
 }
 
+async function importNodes(uris) {
+  const response = await client.call("import_nodes", { uris });
+  if (response && response.success === true) {
+    await refreshFromCore();
+  }
+  return response;
+}
+
 async function setMode(mode) {
   const response = await client.call("set_mode", { mode });
   if (response && response.success === true) {
@@ -188,6 +196,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     test: () => testBrowser(),
     selectNode: () => selectNode(message.nodeId),
     importNode: () => importNode(message.uri),
+    importNodes: () => importNodes(message.uris),
     setMode: () => setMode(message.mode),
     deleteNode: () => deleteNode(message.nodeId),
     setRouteMode: () => setRouteMode(message.routeMode),

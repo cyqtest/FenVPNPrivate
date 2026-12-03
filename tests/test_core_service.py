@@ -225,3 +225,29 @@ def test_get_logs_records_operations(service) -> None:
     logs = service.handle("get_logs", {"limit": 10})["data"]["logs"]
     assert logs and logs[0]["operation"] == "import_node"
     assert logs[0]["result"] == "success"
+
+
+def test_import_nodes_batch(service) -> None:
+    envelope = service.handle(
+        "import_nodes", {"uris": [VLESS_US, VLESS_JP, "not-a-uri", VLESS_US, ""]}
+    )
+    assert envelope["success"] is True, envelope
+    assert envelope["data"] == {"added": 2, "skipped": 1, "failed": 1}
+
+    state = service.handle("get_state", {})["data"]
+    assert {node["name"] for node in state["nodes"]} == {"US", "JP"}
+
+
+def test_import_nodes_skips_already_stored(service) -> None:
+    service.handle("import_node", {"uri": VLESS_US})
+    envelope = service.handle("import_nodes", {"uris": [VLESS_US, VLESS_JP]})
+    assert envelope["success"] is True
+    assert envelope["data"] == {"added": 1, "skipped": 1, "failed": 0}
+    assert len(service.handle("get_state", {})["data"]["nodes"]) == 2
+
+
+def test_import_nodes_requires_uri_list(service) -> None:
+    envelope = service.handle("import_nodes", {"uris": []})
+    assert envelope["success"] is False
+    assert envelope["code"] == ErrorCode.INVALID_REQUEST
+    assert service.handle("import_nodes", {})["code"] == ErrorCode.INVALID_REQUEST
