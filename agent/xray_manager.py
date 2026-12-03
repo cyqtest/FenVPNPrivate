@@ -151,7 +151,11 @@ class XrayManager:
         if process.poll() is None:
             try:
                 process.send_signal(signal.CTRL_BREAK_EVENT)
-            except (OSError, ValueError):
+            except (OSError, ValueError, SystemError):
+                # The frozen --noconsole service has no console, so
+                # GenerateConsoleCtrlEvent always fails there; depending on the
+                # failure mode it surfaces as OSError WinError 6 or as
+                # SystemError wrapping it. TerminateProcess needs neither.
                 logger.warning("ctrl-break signal failed, terminating pid=%s", process.pid)
                 process.terminate()
             try:

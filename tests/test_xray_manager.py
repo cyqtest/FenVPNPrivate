@@ -25,6 +25,48 @@ def _free_port() -> int:
         return int(sock.getsockname()[1])
 
 
+class _FakeProcess:
+    """Minimal Popen stand-in whose ctrl-break signal always blows up.
+
+    Mirrors the frozen --noconsole service: GenerateConsoleCtrlEvent fails
+    there, surfacing as SystemError (not plain OSError) in some runtimes.
+    """
+
+    def __init__(self) -> None:
+        self.pid = 4242
+        self.returncode = None
+        self.terminate_called = False
+        self.kill_called = False
+
+    def poll(self):
+        return self.returncode
+
+    def send_signal(self, _sig):
+        raise SystemError("<built-in function kill> returned a result with an exception set")
+
+    def terminate(self):
+        self.terminate_called = True
+        self.returncode = 1
+
+    def kill(self):
+        self.kill_called = True
+        self.returncode = 1
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+
+def test_stop_falls_back_to_terminate_when_signal_raises_system_error(tmp_path) -> None:
+    manager = XrayManager(XRAY, tmp_path / "config.json")
+    fake = _FakeProcess()
+    manager._process = fake  # noqa: SLF001 - unit-level process handling test
+
+    manager.stop()  # must not raise
+
+    assert fake.terminate_called is True
+    assert manager._process is None
+
+
 def _socks_config(port: int) -> dict[str, Any]:
     return {
         "inbounds": [
