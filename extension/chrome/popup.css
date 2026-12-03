@@ -1,4 +1,4 @@
-/* FanVPN Private popup. Light/dark follow the system via CSS variables. */
+/* PerWindow popup. Light/dark follow the system via CSS variables. */
 
 :root {
   --bg: #f5f6fa;

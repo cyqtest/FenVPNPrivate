@@ -25,7 +25,7 @@ from typing import Any, BinaryIO
 from agent import connectivity, paths
 from agent.core_service import ACTIONS
 from agent.envelope import fail
-from agent.errors import ErrorCode, FanVPNError
+from agent.errors import ErrorCode, PerWindowError
 from agent.logger import configure_logging, get_logger
 from agent.security import unprotect
 
@@ -91,7 +91,7 @@ class NativeHost:
         data_dir: Path | str | None = None,
     ) -> None:
         if browser not in ("chrome", "edge"):
-            raise FanVPNError(ErrorCode.INVALID_REQUEST, f"unsupported browser: {browser}")
+            raise PerWindowError(ErrorCode.INVALID_REQUEST, f"unsupported browser: {browser}")
         self.browser = browser
         self.service_url = service_url.rstrip("/")
         self.request_timeout = request_timeout
@@ -125,7 +125,7 @@ class NativeHost:
         if self._service_reachable():
             return
         if not self.ensure_service:
-            raise FanVPNError(ErrorCode.SERVICE_UNAVAILABLE, "core service is not running")
+            raise PerWindowError(ErrorCode.SERVICE_UNAVAILABLE, "core service is not running")
         command = self._service_spawn_command()
         logger.info("core service not reachable, spawning: %s", command)
         self._process = subprocess.Popen(
@@ -143,7 +143,7 @@ class NativeHost:
             if self._process.poll() is not None:
                 break
             time.sleep(0.3)
-        raise FanVPNError(ErrorCode.SERVICE_UNAVAILABLE, "core service failed to start")
+        raise PerWindowError(ErrorCode.SERVICE_UNAVAILABLE, "core service failed to start")
 
     def stop_spawned_service(self) -> None:
         """Terminate a service this host spawned (used by tests/cleanup)."""
@@ -160,11 +160,11 @@ class NativeHost:
     def _token(self) -> str:
         token_file = self._data_dir / "token.bin"
         if not token_file.exists():
-            raise FanVPNError(ErrorCode.AUTH_FAILED, "core service token not found yet")
+            raise PerWindowError(ErrorCode.AUTH_FAILED, "core service token not found yet")
         try:
             return unprotect(token_file.read_bytes()).decode("utf-8")
         except Exception as exc:
-            raise FanVPNError(ErrorCode.AUTH_FAILED, "cannot read the service token") from exc
+            raise PerWindowError(ErrorCode.AUTH_FAILED, "cannot read the service token") from exc
 
     # -- forwarding ----------------------------------------------------------------
     def _post(self, action: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -233,7 +233,7 @@ class NativeHost:
         try:
             self._ensure_service()
             return self._with_request_id(self._post(action, payload), request_id)
-        except FanVPNError as exc:
+        except PerWindowError as exc:
             return self._with_request_id(fail(exc.code, exc.message), request_id)
 
     # -- stdio loop ------------------------------------------------------------------
@@ -277,7 +277,7 @@ class NativeHost:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="FanVPN Private native messaging host")
+    parser = argparse.ArgumentParser(description="PerWindow native messaging host")
     parser.add_argument("--browser", required=True, choices=["chrome", "edge"])
     parser.add_argument(
         "--service-url", default=f"http://127.0.0.1:{DEFAULT_SERVICE_PORT}"

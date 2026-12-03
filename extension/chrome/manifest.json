@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "FanVPN Private",
-  "version": "0.3.2",
-  "description": "FanVPN Private 浏览器代理控制（Chrome 版）",
+  "name": "分窗代理 · PerWindow",
+  "version": "0.4.0",
+  "description": "只接管浏览器的本地分流：Chrome/Edge 各自独立出口，系统代理零改动（Chrome 版）",
   "permissions": [
     "proxy",
     "storage",
@@ -14,7 +14,7 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "FanVPN Private"
+    "default_title": "分窗代理 · PerWindow"
   },
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArGE+MrEaptgVVEzW1fHyNjFVDayeJFGFW2fey+zPPaeJNZckB+mm95VgQ3cZ8XYc1vGN5nmCqLDT0Xx/Du7lwb4vLYTQgQ1MB09dMIumPVRKvYc4HuCwEjoitkrr9j8V3PKqemGSpLpaJGFfwkVEqVwNPUDc7bmUeDyMiwWJgy9vY+zcEAzxsxPFmvjqTiL6Qggf9Iq9e+Mr+ghhUm1xvt7n/nELsIqqRN6+mGwFAxARXOU1IauIx8+cgLsFy+uPnWcz6xUP2AN1c2Nu9YWba6oN+o2z2xIeynIXCQkW2EA6h5xWtVqaODtHD3DciOXntmlyqXEfZjhMYsmFzvCkbwIDAQAB"
 }

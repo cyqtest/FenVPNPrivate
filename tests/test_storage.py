@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from agent.errors import ErrorCode, FanVPNError
+from agent.errors import ErrorCode, PerWindowError
 from agent.protocols import parse_node_uri
 from agent.storage import Storage
 
@@ -14,7 +14,7 @@ VLESS = "vless://uuid@example.com:443?security=tls&type=ws&path=%2Fws#Node"
 
 
 def test_node_crud_and_persistence(tmp_path) -> None:
-    db_path = tmp_path / "fanvpn.db"
+    db_path = tmp_path / "perwindow.db"
     node = parse_node_uri(VLESS, node_id="n1")
 
     with Storage(db_path) as db:
@@ -31,27 +31,27 @@ def test_node_crud_and_persistence(tmp_path) -> None:
 
 def test_duplicate_node_id_rejected(tmp_path) -> None:
     node = parse_node_uri(VLESS, node_id="n1")
-    with Storage(tmp_path / "fanvpn.db") as db:
+    with Storage(tmp_path / "perwindow.db") as db:
         db.add_node(node)
-        with pytest.raises(FanVPNError) as exc:
+        with pytest.raises(PerWindowError) as exc:
             db.add_node(node)
     assert exc.value.code is ErrorCode.NODE_INVALID
 
 
 def test_missing_node_operations_raise(tmp_path) -> None:
     node = parse_node_uri(VLESS, node_id="missing")
-    with Storage(tmp_path / "fanvpn.db") as db:
-        with pytest.raises(FanVPNError) as exc:
+    with Storage(tmp_path / "perwindow.db") as db:
+        with pytest.raises(PerWindowError) as exc:
             db.update_node(node)
         assert exc.value.code is ErrorCode.NODE_NOT_FOUND
 
-        with pytest.raises(FanVPNError) as exc:
+        with pytest.raises(PerWindowError) as exc:
             db.delete_node("missing")
         assert exc.value.code is ErrorCode.NODE_NOT_FOUND
 
 
 def test_settings_default_and_update(tmp_path) -> None:
-    with Storage(tmp_path / "fanvpn.db") as db:
+    with Storage(tmp_path / "perwindow.db") as db:
         assert db.get_settings() == {
             "mode": "shared",
             "shared_node_id": None,
@@ -68,9 +68,9 @@ def test_settings_default_and_update(tmp_path) -> None:
         db.set_settings(mode="shared", shared_node_id=None, route_mode="smart")
         assert db.get_settings()["route_mode"] == "smart"
 
-        with pytest.raises(FanVPNError):
+        with pytest.raises(PerWindowError):
             db.set_settings(mode="bogus")
-        with pytest.raises(FanVPNError):
+        with pytest.raises(PerWindowError):
             db.set_settings(mode="shared", route_mode="bogus")
 
 
@@ -104,7 +104,7 @@ def test_migration_adds_route_mode_to_legacy_db(tmp_path) -> None:
 
 
 def test_browser_profile_upsert(tmp_path) -> None:
-    with Storage(tmp_path / "fanvpn.db") as db:
+    with Storage(tmp_path / "perwindow.db") as db:
         assert db.list_browser_profiles() == []
 
         db.set_browser_profile(
@@ -135,7 +135,7 @@ def test_browser_profile_upsert(tmp_path) -> None:
 
 
 def test_operation_logs_order_and_fields(tmp_path) -> None:
-    with Storage(tmp_path / "fanvpn.db") as db:
+    with Storage(tmp_path / "perwindow.db") as db:
         db.add_operation_log(
             operation="connect_browser", browser_id="chrome", result="success"
         )

@@ -289,10 +289,10 @@ def test_serve_exits_quietly_when_pipe_breaks(service_url, service) -> None:
 
 def test_spawns_core_service_on_demand(tmp_path, monkeypatch) -> None:
     port = _free_port()
-    monkeypatch.setenv("FANVPN_DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.setenv("FANVPN_RUNTIME_DIR", str(tmp_path / "runtime"))
-    monkeypatch.setenv("FANVPN_LOGS_DIR", str(tmp_path / "logs"))
-    monkeypatch.setenv("FANVPN_XRAY_PATH", str(XRAY))
+    monkeypatch.setenv("PERWINDOW_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("PERWINDOW_RUNTIME_DIR", str(tmp_path / "runtime"))
+    monkeypatch.setenv("PERWINDOW_LOGS_DIR", str(tmp_path / "logs"))
+    monkeypatch.setenv("PERWINDOW_XRAY_PATH", str(XRAY))
 
     host = NativeHost(
         browser="chrome",

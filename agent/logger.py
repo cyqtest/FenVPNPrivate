@@ -1,4 +1,4 @@
-"""Logging setup for FanVPN Private.
+"""Logging setup for PerWindow.
 
 All modules use ``logging.getLogger(__name__)``. :func:`configure_logging`
 wires console + rotating file handlers once and applies a redaction filter that
@@ -13,8 +13,8 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s %(message)s"
-LOG_FILE_NAME = "fanvpn.log"
-_LOGGER_MARKER = "fanvpn"
+LOG_FILE_NAME = "perwindow.log"
+_LOGGER_MARKER = "perwindow"
 
 _REDACTION = re.compile(
     r"(?i)\b(uuid|password|passwd|token|private[_ ]?key)\b(\s*[=:]\s*)\S+"

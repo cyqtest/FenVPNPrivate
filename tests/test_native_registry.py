@@ -14,7 +14,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from agent import native_registry, paths  # noqa: E402
-from agent.errors import FanVPNError  # noqa: E402
+from agent.errors import PerWindowError  # noqa: E402
 from agent.main import parse_args  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -23,6 +23,10 @@ EXPECTED_IDS = {
     "edge": "fnoichlcijnfaggamomhciamjiebbpma",
 }
 SUBKEYS = {
+    "chrome": r"Software\Google\Chrome\NativeMessagingHosts\com.perwindow.chrome",
+    "edge": r"Software\Microsoft\Edge\NativeMessagingHosts\com.perwindow.edge",
+}
+LEGACY_SUBKEYS = {
     "chrome": r"Software\Google\Chrome\NativeMessagingHosts\com.fanvpnprivate.chrome",
     "edge": r"Software\Microsoft\Edge\NativeMessagingHosts\com.fanvpnprivate.edge",
 }
@@ -68,12 +72,12 @@ def test_register_generates_manifests_and_registry_entries(tmp_path) -> None:
     written = native_registry.register(app_root=root, out_dir=out, registry=fake)
 
     for browser in ("chrome", "edge"):
-        manifest_path = out / f"com.fanvpnprivate.{browser}.json"
+        manifest_path = out / f"com.perwindow.{browser}.json"
         cmd_path = out / f"native-host-{browser}.cmd"
         assert written[browser] == manifest_path
 
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        assert manifest["name"] == f"com.fanvpnprivate.{browser}"
+        assert manifest["name"] == f"com.perwindow.{browser}"
         assert manifest["path"] == str(cmd_path)
         assert Path(manifest["path"]).is_absolute()
         assert manifest["allowed_origins"] == [f"chrome-extension://{EXPECTED_IDS[browser]}/"]
@@ -123,10 +127,36 @@ def test_unregister_removes_only_our_entries(tmp_path) -> None:
     assert len(fake.deletes) == 2
 
 
+def test_register_removes_legacy_entries(tmp_path) -> None:
+    """Entries from before the PerWindow rename must not survive a register."""
+    root = make_app_root(tmp_path)
+    fake = FakeRegistry()
+    for subkey in LEGACY_SUBKEYS.values():
+        fake.set_default(subkey, r"C:\old\FanVPNPrivate\native-host\host.json")
+
+    native_registry.register(app_root=root, out_dir=tmp_path / "native-host", registry=fake)
+
+    assert all(subkey not in fake.values for subkey in LEGACY_SUBKEYS.values())
+    assert all(subkey in fake.values for subkey in SUBKEYS.values())
+
+
+def test_unregister_removes_legacy_entries_too(tmp_path) -> None:
+    root = make_app_root(tmp_path)
+    fake = FakeRegistry()
+    for subkey in LEGACY_SUBKEYS.values():
+        fake.set_default(subkey, r"C:\old\FanVPNPrivate\native-host\host.json")
+
+    native_registry.register(app_root=root, out_dir=tmp_path / "native-host", registry=fake)
+    native_registry.unregister(registry=fake)
+
+    leftover = [k for k in list(SUBKEYS.values()) + list(LEGACY_SUBKEYS.values()) if k in fake.values]
+    assert leftover == []
+
+
 def test_register_requires_native_host_exe(tmp_path) -> None:
     root = make_app_root(tmp_path)
     (root / "NativeHost.exe").unlink()
-    with pytest.raises(FanVPNError):
+    with pytest.raises(PerWindowError):
         native_registry.register(app_root=root, out_dir=tmp_path / "out", registry=FakeRegistry())
 
 
@@ -136,7 +166,7 @@ def test_register_requires_extension_key(tmp_path) -> None:
     data = json.loads(manifest.read_text(encoding="utf-8"))
     del data["key"]
     manifest.write_text(json.dumps(data), encoding="utf-8")
-    with pytest.raises(FanVPNError):
+    with pytest.raises(PerWindowError):
         native_registry.register(app_root=root, out_dir=tmp_path / "out", registry=FakeRegistry())
 
 
@@ -154,7 +184,7 @@ def test_main_register_hosts_flag_fails_cleanly_in_dev(tmp_path, monkeypatch) ->
         # configure_logging installs global handlers once; remove them again so
         # later tests (test_smoke) can configure their own log directory.
         for handler in root_logger.handlers[:]:
-            if getattr(handler, "name", "") == "fanvpn":
+            if getattr(handler, "name", "") == "perwindow":
                 root_logger.removeHandler(handler)
                 handler.close()
         root_logger.setLevel(original_level)

@@ -1,4 +1,4 @@
-"""SQLite storage for FanVPN Private.
+"""SQLite storage for PerWindow.
 
 The Core Service is the only writer; the Native Host forwards requests to it.
 Node outbounds are stored DPAPI-encrypted. Schema changes go through the
@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from agent import security
-from agent.errors import ErrorCode, FanVPNError
+from agent.errors import ErrorCode, PerWindowError
 from agent.models import Node
 
 _SCHEMA_VERSION = 1
@@ -155,7 +155,7 @@ class Storage:
             self._conn.commit()
         except sqlite3.IntegrityError as exc:
             self._conn.rollback()
-            raise FanVPNError(ErrorCode.NODE_INVALID, f"duplicate node id: {node.id}") from exc
+            raise PerWindowError(ErrorCode.NODE_INVALID, f"duplicate node id: {node.id}") from exc
 
     def get_node(self, node_id: str) -> Node | None:
         row = self._conn.execute("SELECT * FROM nodes WHERE id = ?", (node_id,)).fetchone()
@@ -181,14 +181,14 @@ class Storage:
         )
         if cursor.rowcount == 0:
             self._conn.rollback()
-            raise FanVPNError(ErrorCode.NODE_NOT_FOUND, f"node not found: {node.id}")
+            raise PerWindowError(ErrorCode.NODE_NOT_FOUND, f"node not found: {node.id}")
         self._conn.commit()
 
     def delete_node(self, node_id: str) -> None:
         cursor = self._conn.execute("DELETE FROM nodes WHERE id = ?", (node_id,))
         if cursor.rowcount == 0:
             self._conn.rollback()
-            raise FanVPNError(ErrorCode.NODE_NOT_FOUND, f"node not found: {node_id}")
+            raise PerWindowError(ErrorCode.NODE_NOT_FOUND, f"node not found: {node_id}")
         self._conn.commit()
 
     # -- settings ----------------------------------------------------------
@@ -208,9 +208,9 @@ class Storage:
         route_mode: str = "global",
     ) -> None:
         if mode not in _MODES:
-            raise FanVPNError(ErrorCode.INVALID_REQUEST, f"unsupported mode: {mode}")
+            raise PerWindowError(ErrorCode.INVALID_REQUEST, f"unsupported mode: {mode}")
         if route_mode not in _ROUTE_MODES:
-            raise FanVPNError(ErrorCode.INVALID_REQUEST, f"unsupported route mode: {route_mode}")
+            raise PerWindowError(ErrorCode.INVALID_REQUEST, f"unsupported route mode: {route_mode}")
         now = _now()
         self._conn.execute(
             "INSERT INTO app_settings (id, mode, shared_node_id, route_mode, created_at, updated_at)"

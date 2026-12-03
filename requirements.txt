@@ -1,2 +1,2 @@
-# Runtime dependencies for FanVPN Private.
+# Runtime dependencies for PerWindow.
 # Stage 1 (protocols / storage / security) uses the Python standard library only.

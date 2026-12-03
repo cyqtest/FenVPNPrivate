@@ -1,4 +1,4 @@
-"""Lifecycle management for the single FanVPN-managed Xray Core process.
+"""Lifecycle management for the single PerWindow-managed Xray Core process.
 
 Only this manager starts/stops Xray. Process identity is verified through the
 full image path, so other applications' ``xray.exe`` processes are never killed.
@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from agent import process_utils
-from agent.errors import ErrorCode, FanVPNError
+from agent.errors import ErrorCode, PerWindowError
 from agent.logger import get_logger
 
 logger = get_logger(__name__)
@@ -111,19 +111,19 @@ class XrayManager:
             return self._process.pid
 
         if not self.xray_path.exists():
-            raise FanVPNError(ErrorCode.XRAY_NOT_FOUND, f"xray not found: {self.xray_path}")
+            raise PerWindowError(ErrorCode.XRAY_NOT_FOUND, f"xray not found: {self.xray_path}")
         if not self.config_path.exists():
-            raise FanVPNError(
+            raise PerWindowError(
                 ErrorCode.XRAY_CONFIG_INVALID, f"config not found: {self.config_path}"
             )
         try:
             config = json.loads(self.config_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
-            raise FanVPNError(
+            raise PerWindowError(
                 ErrorCode.XRAY_CONFIG_INVALID, f"unreadable config: {exc}"
             ) from exc
         if not self.validate_config(config):
-            raise FanVPNError(ErrorCode.XRAY_CONFIG_INVALID, "xray rejected the runtime config")
+            raise PerWindowError(ErrorCode.XRAY_CONFIG_INVALID, "xray rejected the runtime config")
 
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
         with (self.config_path.parent / "xray.log").open("ab") as log_handle:
@@ -136,7 +136,7 @@ class XrayManager:
 
         if not self._wait_ready():
             self._terminate()
-            raise FanVPNError(
+            raise PerWindowError(
                 ErrorCode.XRAY_START_FAILED,
                 f"xray exited during startup. log tail: {self._log_tail()}",
             )

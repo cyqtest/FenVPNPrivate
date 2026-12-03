@@ -1,6 +1,6 @@
 {
-  "name": "com.fanvpnprivate.edge",
-  "description": "FanVPN Private native messaging host (Edge)",
+  "name": "com.perwindow.edge",
+  "description": "PerWindow native messaging host (Edge)",
   "path": "native-host-edge.cmd",
   "type": "stdio",
   "allowed_origins": [

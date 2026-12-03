@@ -1,4 +1,4 @@
-"""Stable error codes and the base exception for FanVPN Private."""
+"""Stable error codes and the base exception for PerWindow."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ class ErrorCode(StrEnum):
     AUTH_FAILED = "AUTH_FAILED"
 
 
-class FanVPNError(Exception):
+class PerWindowError(Exception):
     """Base exception carrying a stable :class:`ErrorCode`."""
 
     def __init__(self, code: ErrorCode, message: str) -> None:

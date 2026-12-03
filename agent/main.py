@@ -12,7 +12,7 @@ from pathlib import Path
 
 from agent import native_registry, paths
 from agent.core_service import CoreService
-from agent.errors import FanVPNError
+from agent.errors import PerWindowError
 from agent.logger import configure_logging, get_logger
 from agent.service_http import make_server
 
@@ -24,7 +24,7 @@ _EXIT_REGISTER_FAILED = 4
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="FanVPN Private Core Service")
+    parser = argparse.ArgumentParser(description="PerWindow Core Service")
     parser.add_argument("--port", type=int, default=paths.SERVICE_PORT)
     parser.add_argument("--data-dir", type=Path, default=None)
     parser.add_argument("--runtime-dir", type=Path, default=None)
@@ -61,7 +61,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.register_hosts:
         try:
             native_registry.register()
-        except FanVPNError as exc:
+        except PerWindowError as exc:
             logger.error("native host registration failed: %s", exc, exc_info=True)
             return _EXIT_REGISTER_FAILED
         logger.info("native hosts registered via CLI, exiting")
@@ -69,7 +69,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.no_register_hosts and paths.is_frozen():
         try:
             native_registry.register()
-        except FanVPNError as exc:
+        except PerWindowError as exc:
             logger.warning("native host auto-registration skipped: %s", exc)
 
     service = CoreService(

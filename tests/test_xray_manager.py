@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from agent.errors import ErrorCode, FanVPNError
+from agent.errors import ErrorCode, PerWindowError
 from agent.xray_manager import XrayManager
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -108,7 +108,7 @@ def test_start_rejects_invalid_runtime_config(tmp_path: Path) -> None:
     config_path.write_text('{"inbounds": "broken"}', encoding="utf-8")
     manager = XrayManager(XRAY, config_path)
 
-    with pytest.raises(FanVPNError) as exc:
+    with pytest.raises(PerWindowError) as exc:
         manager.start()
     assert exc.value.code is ErrorCode.XRAY_CONFIG_INVALID
     assert not manager.is_running()

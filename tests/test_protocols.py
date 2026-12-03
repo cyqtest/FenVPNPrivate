@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from agent.errors import ErrorCode, FanVPNError
+from agent.errors import ErrorCode, PerWindowError
 from agent.protocols import parse_node_uri
 from agent.protocols.base import build_node_from_fields
 
@@ -99,7 +99,7 @@ def test_parse_vmess_ws_tls() -> None:
     ],
 )
 def test_invalid_uris_rejected(uri: str) -> None:
-    with pytest.raises(FanVPNError) as exc:
+    with pytest.raises(PerWindowError) as exc:
         parse_node_uri(uri, node_id="bad")
     assert exc.value.code is ErrorCode.NODE_INVALID
 
@@ -109,7 +109,7 @@ def test_reality_requires_public_key() -> None:
         "vless://44444444-4444-4444-4444-444444444444@example.com:443"
         "?security=reality&sni=example.com&type=tcp"
     )
-    with pytest.raises(FanVPNError) as exc:
+    with pytest.raises(PerWindowError) as exc:
         parse_node_uri(uri, node_id="bad")
     assert exc.value.code is ErrorCode.NODE_INVALID
     assert "pbk" in str(exc.value)
@@ -173,6 +173,6 @@ def test_build_vmess_from_fields() -> None:
     ],
 )
 def test_build_node_from_fields_rejects_invalid(fields: dict) -> None:
-    with pytest.raises(FanVPNError) as exc:
+    with pytest.raises(PerWindowError) as exc:
         build_node_from_fields(fields, node_id="bad")
     assert exc.value.code is ErrorCode.NODE_INVALID

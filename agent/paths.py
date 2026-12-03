@@ -1,9 +1,9 @@
-"""Filesystem locations for FanVPN Private (env-overridable, testable).
+"""Filesystem locations for PerWindow (env-overridable, testable).
 
 Production layout (per the dev plan):
-    %LOCALAPPDATA%\\FanVPNPrivate\\data\\      database + token
-    %LOCALAPPDATA%\\FanVPNPrivate\\runtime\\   generated xray config
-    %LOCALAPPDATA%\\FanVPNPrivate\\logs\\      service + xray logs
+    %LOCALAPPDATA%\\PerWindow\\data\\      database + token
+    %LOCALAPPDATA%\\PerWindow\\runtime\\   generated xray config
+    %LOCALAPPDATA%\\PerWindow\\logs\\      service + xray logs
 
 Frozen (PyInstaller) builds resolve everything relative to the executable so
 the portable layout works from any directory.
@@ -15,7 +15,7 @@ import os
 import sys
 from pathlib import Path
 
-APP_NAME = "FanVPNPrivate"
+APP_NAME = "PerWindow"
 SERVICE_PORT = 37651
 
 
@@ -37,8 +37,8 @@ def package_root() -> Path:
 
 
 def data_root() -> Path:
-    """``%LOCALAPPDATA%\\FanVPNPrivate`` (or ``FANVPN_DATA_ROOT``)."""
-    override = os.environ.get("FANVPN_DATA_ROOT")
+    """``%LOCALAPPDATA%\\PerWindow`` (or ``PERWINDOW_DATA_ROOT``)."""
+    override = os.environ.get("PERWINDOW_DATA_ROOT")
     if override:
         return Path(override)
     local = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
@@ -46,20 +46,20 @@ def data_root() -> Path:
 
 
 def data_dir() -> Path:
-    return Path(os.environ.get("FANVPN_DATA_DIR") or data_root() / "data")
+    return Path(os.environ.get("PERWINDOW_DATA_DIR") or data_root() / "data")
 
 
 def runtime_dir() -> Path:
-    return Path(os.environ.get("FANVPN_RUNTIME_DIR") or data_root() / "runtime")
+    return Path(os.environ.get("PERWINDOW_RUNTIME_DIR") or data_root() / "runtime")
 
 
 def logs_dir() -> Path:
-    return Path(os.environ.get("FANVPN_LOGS_DIR") or data_root() / "logs")
+    return Path(os.environ.get("PERWINDOW_LOGS_DIR") or data_root() / "logs")
 
 
 def xray_path() -> Path:
     """Locate xray.exe: env, install dir, portable root, then the dev bundle."""
-    override = os.environ.get("FANVPN_XRAY_PATH")
+    override = os.environ.get("PERWINDOW_XRAY_PATH")
     if override:
         return Path(override)
     installed = Path(os.environ.get("LOCALAPPDATA") or "") / "Programs" / APP_NAME / "xray.exe"

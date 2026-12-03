@@ -4,7 +4,7 @@ import logging
 from pathlib import Path
 
 import agent
-from agent.errors import ErrorCode, FanVPNError
+from agent.errors import ErrorCode, PerWindowError
 from agent.logger import RedactionFilter, configure_logging
 
 
@@ -12,8 +12,8 @@ def test_package_importable() -> None:
     assert agent.__version__
 
 
-def test_fanvpn_error_carries_code() -> None:
-    error = FanVPNError(ErrorCode.NODE_NOT_FOUND, "missing node")
+def test_perwindow_error_carries_code() -> None:
+    error = PerWindowError(ErrorCode.NODE_NOT_FOUND, "missing node")
     assert error.code is ErrorCode.NODE_NOT_FOUND
     assert str(error) == "missing node"
 
@@ -40,7 +40,7 @@ def test_configure_logging_creates_file_once(tmp_path: Path) -> None:
     original_level = root.level
     try:
         configure_logging(tmp_path)
-        assert (tmp_path / "fanvpn.log").exists()
+        assert (tmp_path / "perwindow.log").exists()
 
         configure_logging(tmp_path)
         added = [handler for handler in root.handlers if handler not in original_handlers]

@@ -8,16 +8,16 @@ import uuid
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from agent.errors import ErrorCode, FanVPNError
+from agent.errors import ErrorCode, PerWindowError
 from agent.models import Node
 
 SUPPORTED_NETWORKS = {"tcp", "ws", "grpc", "h2", "httpupgrade", "xhttp"}
 SUPPORTED_SECURITY = {"none", "tls", "reality"}
 
 
-def invalid(message: str) -> FanVPNError:
+def invalid(message: str) -> PerWindowError:
     """Return a node validation error."""
-    return FanVPNError(ErrorCode.NODE_INVALID, message)
+    return PerWindowError(ErrorCode.NODE_INVALID, message)
 
 
 def require(value: str, field: str) -> str:

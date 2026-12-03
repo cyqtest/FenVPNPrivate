@@ -1,9 +1,9 @@
-# Registers the FanVPN Private native messaging hosts for development.
+# Registers the PerWindow native messaging hosts for development.
 #
 # Usage (from the repo root):
 #   powershell -ExecutionPolicy Bypass -File build\register_native_hosts_dev.ps1 `
 #     -Browser chrome -ExtensionId <UNPACKED_EXTENSION_ID> `
-#     -HostName com.fanvpnprivate.chrome -HostCmd installer\native-host\native-host-chrome.cmd
+#     -HostName com.perwindow.chrome -HostCmd installer\native-host\native-host-chrome.cmd
 #
 # The extension ID of an unpacked extension is stable per load path; copy it
 # from chrome://extensions after "Load unpacked". allowed_origins must contain
@@ -24,7 +24,7 @@ $hostCmdPath = (Resolve-Path (Join-Path $repoRoot $HostCmd)).Path
 # 1. generate the per-machine manifest next to the wrapper
 $manifest = @{
     name           = $HostName
-    description    = "FanVPN Private native messaging host ($Browser)"
+    description    = "PerWindow native messaging host ($Browser)"
     path           = $hostCmdPath
     type           = "stdio"
     allowed_origins = @("chrome-extension://$ExtensionId/")

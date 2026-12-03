@@ -6,7 +6,7 @@ import json
 import pytest
 
 from agent.config_builder import BROWSER_INBOUNDS, build_config, build_speedtest_config
-from agent.errors import ErrorCode, FanVPNError
+from agent.errors import ErrorCode, PerWindowError
 from agent.protocols import parse_node_uri
 
 VLESS = "vless://uuid@us.example.com:443?security=tls&type=tcp#US"
@@ -73,7 +73,7 @@ def test_speedtest_config_pairs_inbound_to_node() -> None:
 
 
 def test_speedtest_config_rejects_duplicate_ports() -> None:
-    with pytest.raises(FanVPNError) as exc:
+    with pytest.raises(PerWindowError) as exc:
         build_speedtest_config([(_nodes()[0], 40001), (_nodes()[1], 40001)])
     assert exc.value.code == ErrorCode.INVALID_REQUEST
 
@@ -100,19 +100,19 @@ def test_global_mode_has_no_cn_rules() -> None:
 
 
 def test_unknown_node_raises() -> None:
-    with pytest.raises(FanVPNError) as exc:
+    with pytest.raises(PerWindowError) as exc:
         build_config(_nodes(), {"chrome": "missing"})
     assert exc.value.code is ErrorCode.NODE_NOT_FOUND
 
 
 def test_unknown_browser_raises() -> None:
-    with pytest.raises(FanVPNError) as exc:
+    with pytest.raises(PerWindowError) as exc:
         build_config(_nodes(), {"safari": "n1"})
     assert exc.value.code is ErrorCode.INVALID_REQUEST
 
 
 def test_unknown_route_mode_raises() -> None:
-    with pytest.raises(FanVPNError) as exc:
+    with pytest.raises(PerWindowError) as exc:
         build_config([], {}, route_mode="bogus")
     assert exc.value.code is ErrorCode.INVALID_REQUEST
 
@@ -127,10 +127,10 @@ def test_ports_override_and_validation() -> None:
         ("firefox-in", 20002),
     ]
 
-    with pytest.raises(FanVPNError) as exc:
+    with pytest.raises(PerWindowError) as exc:
         build_config([], {}, ports={"safari": 1})
     assert exc.value.code is ErrorCode.INVALID_REQUEST
 
-    with pytest.raises(FanVPNError) as exc:
+    with pytest.raises(PerWindowError) as exc:
         build_config([], {}, ports={"chrome": 20000, "edge": 20000})
     assert exc.value.code is ErrorCode.INVALID_REQUEST

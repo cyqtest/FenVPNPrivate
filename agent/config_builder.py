@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from agent.errors import ErrorCode, FanVPNError
+from agent.errors import ErrorCode, PerWindowError
 from agent.models import Node
 
 ROUTE_MODES = ("global", "smart")
@@ -52,10 +52,10 @@ def _routing_rules(
     by_id = {node.id: node for node in nodes}
     for browser_id, node_id in assignments.items():
         if browser_id not in BROWSER_INBOUNDS:
-            raise FanVPNError(ErrorCode.INVALID_REQUEST, f"unsupported browser: {browser_id}")
+            raise PerWindowError(ErrorCode.INVALID_REQUEST, f"unsupported browser: {browser_id}")
         node = by_id.get(node_id)
         if node is None:
-            raise FanVPNError(
+            raise PerWindowError(
                 ErrorCode.NODE_NOT_FOUND, f"unknown node for {browser_id}: {node_id}"
             )
         inbound_tag, _port = BROWSER_INBOUNDS[browser_id]
@@ -77,11 +77,11 @@ def build_config(
     ``assignments`` maps browser id ("chrome"/"edge"/"firefox") to node id.
     ``ports`` optionally overrides the per-browser local SOCKS ports (used by
     tests to avoid colliding with real listeners). Pure function: raises
-    :class:`FanVPNError` on invalid input, otherwise the returned dict is
+    :class:`PerWindowError` on invalid input, otherwise the returned dict is
     JSON-serializable and accepted by ``xray run -test``.
     """
     if route_mode not in ROUTE_MODES:
-        raise FanVPNError(ErrorCode.INVALID_REQUEST, f"unsupported route mode: {route_mode}")
+        raise PerWindowError(ErrorCode.INVALID_REQUEST, f"unsupported route mode: {route_mode}")
 
     resolved_ports = {
         browser: default_port for browser, (_tag, default_port) in BROWSER_INBOUNDS.items()
@@ -89,13 +89,13 @@ def build_config(
     if ports:
         unknown = set(ports) - set(BROWSER_INBOUNDS)
         if unknown:
-            raise FanVPNError(ErrorCode.INVALID_REQUEST, f"unknown browsers: {sorted(unknown)}")
+            raise PerWindowError(ErrorCode.INVALID_REQUEST, f"unknown browsers: {sorted(unknown)}")
         resolved_ports.update(ports)
     if len(set(resolved_ports.values())) != len(resolved_ports):
-        raise FanVPNError(ErrorCode.INVALID_REQUEST, "inbound ports must be unique")
+        raise PerWindowError(ErrorCode.INVALID_REQUEST, "inbound ports must be unique")
     for port in resolved_ports.values():
         if not 1 <= int(port) <= 65535:
-            raise FanVPNError(ErrorCode.INVALID_REQUEST, f"invalid inbound port: {port}")
+            raise PerWindowError(ErrorCode.INVALID_REQUEST, f"invalid inbound port: {port}")
 
     return {
         "inbounds": _inbounds(resolved_ports),
@@ -115,10 +115,10 @@ def build_speedtest_config(pairs: list[tuple[Node, int]]) -> dict[str, Any]:
     temporary Xray instance without touching the browser-serving instance.
     """
     if not pairs:
-        raise FanVPNError(ErrorCode.INVALID_REQUEST, "no nodes to test")
+        raise PerWindowError(ErrorCode.INVALID_REQUEST, "no nodes to test")
     ports = [port for _node, port in pairs]
     if len(set(ports)) != len(ports):
-        raise FanVPNError(ErrorCode.INVALID_REQUEST, "speed test ports must be unique")
+        raise PerWindowError(ErrorCode.INVALID_REQUEST, "speed test ports must be unique")
 
     inbounds: list[dict[str, Any]] = []
     rules: list[dict[str, Any]] = []

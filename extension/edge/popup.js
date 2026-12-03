@@ -1,11 +1,11 @@
-// FanVPN Private popup: renders state from the service worker and forwards
+// PerWindow popup: renders state from the service worker and forwards
 // user actions. All core interaction lives in background.js.
 //
 // Response contract: background handlers wrap their result as
 // {success:true, data}; when the inner result itself carries a success flag
 // (service-level failure), send() unwraps it so callers see one shape.
 
-import { FANVPN } from "./config.js";
+import { PERWINDOW } from "./config.js";
 
 const els = {
   errorBar: document.getElementById("error-bar"),
@@ -106,7 +106,7 @@ function latencyBadge(nodeId) {
 }
 
 function render(state) {
-  const browser = state.browsers[FANVPN.browserId];
+  const browser = state.browsers[PERWINDOW.browserId];
   const { settings, nodes } = state;
 
   els.serviceDot.className = "dot on";
@@ -184,7 +184,7 @@ async function refresh() {
     els.switch.classList.remove("on");
     showError(
       (response.message || "无法连接本地服务")
-        + "。首次使用请双击便携包里的 FanVPN-启动.cmd；本机已装好后点击任意按钮会自动拉起服务。",
+        + "。首次使用请双击便携包里的 分窗代理-启动.cmd；本机已装好后点击任意按钮会自动拉起服务。",
     );
     return;
   }

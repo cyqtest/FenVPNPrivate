@@ -69,7 +69,7 @@ def inject_manifest_key(manifest_path: Path, key: str) -> None:
 
 
 def update_host_template(browser: str, extension_id: str) -> None:
-    path = ROOT / "installer" / "native-host" / f"com.fanvpnprivate.{browser}.json"
+    path = ROOT / "installer" / "native-host" / f"com.perwindow.{browser}.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     data["allowed_origins"] = [f"chrome-extension://{extension_id}/"]
     path.write_text(

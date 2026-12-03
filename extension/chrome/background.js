@@ -1,12 +1,12 @@
-// FanVPN Private service worker (Chrome/Edge MV3).
+// PerWindow service worker (Chrome/Edge MV3).
 //
 // MV3 workers sleep: every state we rely on is persisted in
 // chrome.storage.local and re-derived from the Core Service at startup.
 
-import { FANVPN } from "./config.js";
+import { PERWINDOW } from "./config.js";
 import { NativeClient } from "./native/native-client.js";
 
-const client = new NativeClient(FANVPN.nativeHostName, FANVPN.requestTimeoutMs);
+const client = new NativeClient(PERWINDOW.nativeHostName, PERWINDOW.requestTimeoutMs);
 
 async function getState() {
   const response = await client.call("get_state");
@@ -26,8 +26,8 @@ async function applyProxy() {
     rules: {
       singleProxy: {
         scheme: "socks5",
-        host: FANVPN.proxyHost,
-        port: FANVPN.socksPort,
+        host: PERWINDOW.proxyHost,
+        port: PERWINDOW.socksPort,
       },
       bypassList: ["127.0.0.1", "localhost", "<local>"],
     },
@@ -38,7 +38,7 @@ async function applyProxy() {
   // Note: only set() accepts "scope"; get() must be called with empty details.
   const current = await chrome.proxy.settings.get({});
   const single = current.value && current.value.rules && current.value.rules.singleProxy;
-  const applied = !!(single && single.host === FANVPN.proxyHost && single.port === FANVPN.socksPort);
+  const applied = !!(single && single.host === PERWINDOW.proxyHost && single.port === PERWINDOW.socksPort);
   await persist({ proxyApplied: applied });
   if (!applied) throw new Error("浏览器代理设置未生效（可能被策略或其他扩展控制）");
   return applied;
@@ -58,7 +58,7 @@ async function clearProxyIfOwned() {
   // Only clear settings that still look like ours; never clobber settings the
   // user or another extension changed after we took control.
   const single = current.value && current.value.rules && current.value.rules.singleProxy;
-  const ours = !!(single && single.host === FANVPN.proxyHost && single.port === FANVPN.socksPort);
+  const ours = !!(single && single.host === PERWINDOW.proxyHost && single.port === PERWINDOW.socksPort);
   if (!ours) {
     await persist({ proxyApplied: false });
     return false;
@@ -70,7 +70,7 @@ async function clearProxyIfOwned() {
 
 async function refreshFromCore() {
   const state = await getState();
-  const browser = state.browsers[FANVPN.browserId];
+  const browser = state.browsers[PERWINDOW.browserId];
   const enabled = !!(browser && browser.enabled);
   await persist({ state, enabled, lastError: "" });
   if (enabled) {

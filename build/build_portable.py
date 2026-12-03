@@ -4,8 +4,8 @@ Usage:
     venv\\Scripts\\python build\\build_portable.py
 
 Outputs:
-    dist\\FanVPNPrivate-Portable\\
-    dist\\FanVPNPrivate-Portable-v<version>.zip
+    dist\\PerWindow-Portable\\
+    dist\\PerWindow-Portable-v<version>.zip
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT))
 from agent import __version__  # noqa: E402
 
 DIST = ROOT / "dist"
-PORTABLE_NAME = "FanVPNPrivate-Portable"
+PORTABLE_NAME = "PerWindow-Portable"
 PORTABLE = DIST / PORTABLE_NAME
 WORK = ROOT / "build" / "pyinstaller"
 
@@ -31,7 +31,7 @@ ENTRY_POINTS = {
 }
 
 XRAY_FILES = ("xray.exe", "geoip.dat", "geosite.dat", "wintun.dll", "LICENSE", "LICENSE-Wintun")
-LAUNCHERS = ("FanVPN-启动.cmd", "FanVPN-卸载.cmd")
+LAUNCHERS = ("分窗代理-启动.cmd", "分窗代理-卸载.cmd")
 
 
 def run_pyinstaller(name: str, entry: Path) -> Path:

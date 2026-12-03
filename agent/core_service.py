@@ -18,7 +18,7 @@ from typing import Any
 from agent import __version__, connectivity
 from agent.config_builder import BROWSER_INBOUNDS, build_config, build_speedtest_config
 from agent.envelope import fail, ok
-from agent.errors import ErrorCode, FanVPNError
+from agent.errors import ErrorCode, PerWindowError
 from agent.logger import get_logger
 from agent.models import Node
 from agent.protocols import parse_node_uri
@@ -85,7 +85,7 @@ class CoreService:
             self.inbound_ports.get(browser, default_port)
             for browser, (_tag, default_port) in BROWSER_INBOUNDS.items()
         )
-        self.storage = Storage(self.data_dir / "fanvpn.db")
+        self.storage = Storage(self.data_dir / "perwindow.db")
         self.manager = XrayManager(
             xray_path, self.runtime_dir / "config.json", verify_ports=verify_ports
         )
@@ -117,7 +117,7 @@ class CoreService:
         try:
             with self._lock:
                 self._sync_xray()
-        except FanVPNError as exc:
+        except PerWindowError as exc:
             logger.error("failed to restore proxy state: %s", exc.message)
 
     def close(self) -> None:
@@ -135,7 +135,7 @@ class CoreService:
         try:
             with self._lock:
                 data = handler(payload if isinstance(payload, dict) else {})
-        except FanVPNError as exc:
+        except PerWindowError as exc:
             self._record_op(action, payload, "failed", exc.message)
             return fail(exc.code, exc.message)
         except Exception as exc:  # unexpected; never leak internals
@@ -177,11 +177,11 @@ class CoreService:
     def _require_browser(self, payload: dict[str, Any]) -> str:
         browser = str(payload.get("browser") or "").strip().lower()
         if browser not in BROWSER_INBOUNDS:
-            raise FanVPNError(
+            raise PerWindowError(
                 ErrorCode.INVALID_REQUEST, f"unsupported browser: {browser or 'missing'}"
             )
         if browser not in SUPPORTED_BROWSERS:
-            raise FanVPNError(
+            raise PerWindowError(
                 ErrorCode.BROWSER_NOT_SUPPORTED, f"{browser} is reserved for a future release"
             )
         return browser
@@ -189,9 +189,9 @@ class CoreService:
     def _require_node_id(self, payload: dict[str, Any], key: str = "node_id") -> str:
         node_id = str(payload.get(key) or "").strip()
         if not node_id:
-            raise FanVPNError(ErrorCode.INVALID_REQUEST, f"missing {key}")
+            raise PerWindowError(ErrorCode.INVALID_REQUEST, f"missing {key}")
         if self.storage.get_node(node_id) is None:
-            raise FanVPNError(ErrorCode.NODE_NOT_FOUND, f"node not found: {node_id}")
+            raise PerWindowError(ErrorCode.NODE_NOT_FOUND, f"node not found: {node_id}")
         return node_id
 
     @staticmethod
@@ -236,7 +236,7 @@ class CoreService:
             nodes, assignments, route_mode=settings["route_mode"], ports=self.inbound_ports
         )
         if not self.manager.apply_config(config):
-            raise FanVPNError(
+            raise PerWindowError(
                 ErrorCode.XRAY_CONFIG_INVALID, "generated config was rejected by xray"
             )
         if assignments:
@@ -253,11 +253,11 @@ class CoreService:
         self.storage.set_settings(**merged)
         try:
             self._sync_xray()
-        except FanVPNError:
+        except PerWindowError:
             self.storage.set_settings(**current)
             try:
                 self._sync_xray()
-            except FanVPNError:
+            except PerWindowError:
                 logger.error("rollback sync failed after settings change", exc_info=True)
             raise
 
@@ -294,7 +294,7 @@ class CoreService:
     def _import_node(self, payload: dict[str, Any]) -> dict[str, Any]:
         uri = str(payload.get("uri") or "").strip()
         if not uri:
-            raise FanVPNError(ErrorCode.INVALID_REQUEST, "missing uri")
+            raise PerWindowError(ErrorCode.INVALID_REQUEST, "missing uri")
         name = payload.get("name")
         node = parse_node_uri(uri, name=name if isinstance(name, str) and name else None)
         return self._store_node(node)
@@ -315,9 +315,9 @@ class CoreService:
         """
         uris = payload.get("uris")
         if not isinstance(uris, list) or not uris:
-            raise FanVPNError(ErrorCode.INVALID_REQUEST, "missing uris")
+            raise PerWindowError(ErrorCode.INVALID_REQUEST, "missing uris")
         if len(uris) > _MAX_IMPORT_BATCH:
-            raise FanVPNError(ErrorCode.INVALID_REQUEST, f"too many uris: {len(uris)}")
+            raise PerWindowError(ErrorCode.INVALID_REQUEST, f"too many uris: {len(uris)}")
 
         existing = {self._node_identity(node) for node in self.storage.list_nodes()}
         seen: set[tuple[str, str, int, str]] = set()
@@ -330,7 +330,7 @@ class CoreService:
                 continue
             try:
                 node = parse_node_uri(text)
-            except FanVPNError as exc:
+            except PerWindowError as exc:
                 logger.info("batch import skipped invalid uri: %s", exc.message)
                 failed += 1
                 continue
@@ -351,12 +351,12 @@ class CoreService:
             self.storage.add_node(node)
         try:
             self._sync_xray()
-        except FanVPNError:
+        except PerWindowError:
             for node in to_add:
                 self.storage.delete_node(node.id)
             try:
                 self._sync_xray()
-            except FanVPNError:
+            except PerWindowError:
                 logger.error("rollback sync failed after batch import", exc_info=True)
             raise
         logger.info(
@@ -368,11 +368,11 @@ class CoreService:
         self.storage.add_node(node)
         try:
             self._sync_xray()
-        except FanVPNError:
+        except PerWindowError:
             try:
                 self.storage.delete_node(node.id)
                 self._sync_xray()
-            except FanVPNError:
+            except PerWindowError:
                 logger.error("rollback failed after node add", exc_info=True)
             raise
         return self._node_summary(node)
@@ -380,14 +380,14 @@ class CoreService:
     def _update_node(self, payload: dict[str, Any]) -> dict[str, Any]:
         node_id = str(payload.get("id") or "").strip()
         if not node_id:
-            raise FanVPNError(ErrorCode.INVALID_REQUEST, "missing id")
+            raise PerWindowError(ErrorCode.INVALID_REQUEST, "missing id")
         node = self.storage.get_node(node_id)
         if node is None:
-            raise FanVPNError(ErrorCode.NODE_NOT_FOUND, f"node not found: {node_id}")
+            raise PerWindowError(ErrorCode.NODE_NOT_FOUND, f"node not found: {node_id}")
         if "name" in payload:
             new_name = str(payload.get("name") or "").strip()
             if not new_name:
-                raise FanVPNError(ErrorCode.INVALID_REQUEST, "name must not be empty")
+                raise PerWindowError(ErrorCode.INVALID_REQUEST, "name must not be empty")
             node = replace(node, name=new_name)
         self.storage.update_node(node)
         return self._node_summary(node)
@@ -395,13 +395,13 @@ class CoreService:
     def _delete_node(self, payload: dict[str, Any]) -> dict[str, Any]:
         node_id = str(payload.get("id") or "").strip()
         if not node_id:
-            raise FanVPNError(ErrorCode.INVALID_REQUEST, "missing id")
+            raise PerWindowError(ErrorCode.INVALID_REQUEST, "missing id")
         settings = self.storage.get_settings()
         if settings["shared_node_id"] == node_id:
-            raise FanVPNError(ErrorCode.NODE_IN_USE, "node is the shared node")
+            raise PerWindowError(ErrorCode.NODE_IN_USE, "node is the shared node")
         for profile in self.storage.list_browser_profiles():
             if profile.get("node_id") == node_id:
-                raise FanVPNError(
+                raise PerWindowError(
                     ErrorCode.NODE_IN_USE, f"node is assigned to {profile['browser_id']}"
                 )
         self.storage.delete_node(node_id)
@@ -439,7 +439,7 @@ class CoreService:
     def _set_mode(self, payload: dict[str, Any]) -> dict[str, Any]:
         mode = str(payload.get("mode") or "").strip().lower()
         if mode not in ("shared", "independent"):
-            raise FanVPNError(ErrorCode.INVALID_REQUEST, f"unsupported mode: {mode or 'missing'}")
+            raise PerWindowError(ErrorCode.INVALID_REQUEST, f"unsupported mode: {mode or 'missing'}")
         self._persist_settings_and_sync(mode=mode)
         return {"mode": mode}
 
@@ -451,7 +451,7 @@ class CoreService:
     def _set_route_mode(self, payload: dict[str, Any]) -> dict[str, Any]:
         route_mode = str(payload.get("route_mode") or "").strip().lower()
         if route_mode not in ("global", "smart"):
-            raise FanVPNError(
+            raise PerWindowError(
                 ErrorCode.INVALID_REQUEST, f"unsupported route mode: {route_mode or 'missing'}"
             )
         self._persist_settings_and_sync(route_mode=route_mode)
@@ -483,9 +483,9 @@ class CoreService:
         profile = self.storage.get_browser_profile(browser)
         node_id = self._resolve_node_for_browser(browser, profile, settings)
         if not node_id:
-            raise FanVPNError(ErrorCode.NODE_NOT_FOUND, f"no node available for {browser}")
+            raise PerWindowError(ErrorCode.NODE_NOT_FOUND, f"no node available for {browser}")
         if self.storage.get_node(node_id) is None:
-            raise FanVPNError(ErrorCode.NODE_NOT_FOUND, f"node not found: {node_id}")
+            raise PerWindowError(ErrorCode.NODE_NOT_FOUND, f"node not found: {node_id}")
 
         previous = dict(profile or {})
         stored_node_id = node_id if settings["mode"] == "independent" else previous.get("node_id")
@@ -496,7 +496,7 @@ class CoreService:
         )
         try:
             self._sync_xray()
-        except FanVPNError:
+        except PerWindowError:
             self.storage.set_browser_profile(
                 browser,
                 enabled=bool(previous.get("enabled")),
@@ -506,7 +506,7 @@ class CoreService:
             )
             try:
                 self._sync_xray()
-            except FanVPNError:
+            except PerWindowError:
                 logger.error("rollback sync failed after connect", exc_info=True)
             raise
         self.storage.set_browser_profile(
@@ -534,22 +534,22 @@ class CoreService:
         browser = self._require_browser(payload)
         profile = self.storage.get_browser_profile(browser)
         if not profile or not profile["enabled"]:
-            raise FanVPNError(ErrorCode.INVALID_REQUEST, f"{browser} is not connected")
+            raise PerWindowError(ErrorCode.INVALID_REQUEST, f"{browser} is not connected")
         settings = self.storage.get_settings()
         node_id = self._resolve_node_for_browser(browser, profile, settings)
         if not node_id or self.storage.get_node(node_id) is None:
-            raise FanVPNError(ErrorCode.NODE_NOT_FOUND, "no node assigned")
+            raise PerWindowError(ErrorCode.NODE_NOT_FOUND, "no node assigned")
 
         local_port = self.inbound_ports.get(browser, BROWSER_INBOUNDS[browser][1])
         if not connectivity.is_port_open(local_port):
-            raise FanVPNError(
+            raise PerWindowError(
                 ErrorCode.PROXY_TEST_FAILED, f"local socks port {local_port} is not listening"
             )
         host, port, path = self.test_target
         result = connectivity.probe_via_socks(local_port, host, port, path=path)
         if not result["ok"]:
             detail = result.get("detail") or result.get("status_line") or "unknown"
-            raise FanVPNError(ErrorCode.PROXY_TEST_FAILED, f"proxy probe failed: {detail}")
+            raise PerWindowError(ErrorCode.PROXY_TEST_FAILED, f"proxy probe failed: {detail}")
         return {
             "browser": browser,
             "node_id": node_id,
@@ -570,9 +570,9 @@ class CoreService:
             wanted = {str(item) for item in node_ids}
             nodes = [node for node in nodes if node.id in wanted]
         if not nodes:
-            raise FanVPNError(ErrorCode.NODE_NOT_FOUND, "no nodes to test")
+            raise PerWindowError(ErrorCode.NODE_NOT_FOUND, "no nodes to test")
         if len(nodes) > _MAX_SPEEDTEST_NODES:
-            raise FanVPNError(
+            raise PerWindowError(
                 ErrorCode.INVALID_REQUEST, f"too many nodes to test: {len(nodes)}"
             )
 
@@ -590,7 +590,7 @@ class CoreService:
         logger.info("speed test start: %d node(s)", len(nodes))
         try:
             if not manager.apply_config(config):
-                raise FanVPNError(
+                raise PerWindowError(
                     ErrorCode.XRAY_CONFIG_INVALID, "speed test config rejected by xray"
                 )
             manager.start()
@@ -622,7 +622,7 @@ class CoreService:
         try:
             limit = int(payload.get("limit") or 100)
         except (TypeError, ValueError) as exc:
-            raise FanVPNError(ErrorCode.INVALID_REQUEST, "invalid limit") from exc
+            raise PerWindowError(ErrorCode.INVALID_REQUEST, "invalid limit") from exc
         limit = max(1, min(limit, 500))
         return {"logs": self.storage.list_operation_logs(limit)}
 

@@ -50,7 +50,7 @@ class _RateLimiter:
 class ServiceHTTPRequestHandler(BaseHTTPRequestHandler):
     """POST / with {"action": ..., "payload": {...}}; JSON envelopes only."""
 
-    server_version = "FanVPNCore/0.1"
+    server_version = "PerWindowCore/0.1"
     timeout = 10
     _body_consumed = False
 

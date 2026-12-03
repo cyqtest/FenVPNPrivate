@@ -1,7 +1,7 @@
 // Per-browser build configuration. The Edge build differs in these three
 // values only; keep everything else identical between chrome/ and edge/.
-export const FANVPN = {
-  nativeHostName: "com.fanvpnprivate.chrome",
+export const PERWINDOW = {
+  nativeHostName: "com.perwindow.chrome",
   browserId: "chrome",
   socksPort: 10808,
   requestTimeoutMs: 90000,

@@ -1,3 +1,3 @@
-"""FanVPN Private Core Service package."""
+"""PerWindow Core Service package."""
 
-__version__ = "0.8.3"
+__version__ = "0.9.0"
