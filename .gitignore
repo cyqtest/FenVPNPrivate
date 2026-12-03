@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Virtual environment
+venv/
+.venv/
+
+# Xray Core binaries / archives (downloaded, not tracked)
+Xray-windows-64/
+*.zip
+
+# Runtime data, logs, secrets
+*.db
+*.db-wal
+*.db-shm
+logs/
+*.log
+.env
+
+# Agent temp workspace
+.agent-test/

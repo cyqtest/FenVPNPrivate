@@ -1,0 +1,2 @@
+# Runtime dependencies for FanVPN Private.
+# Stage 1 (protocols / storage / security) uses the Python standard library only.
