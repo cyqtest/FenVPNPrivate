@@ -237,6 +237,16 @@ class NativeHost:
             return self._with_request_id(fail(exc.code, exc.message), request_id)
 
     # -- stdio loop ------------------------------------------------------------------
+    @staticmethod
+    def _write_safe(stream: BinaryIO, message: dict[str, Any]) -> bool:
+        """Write one message; False when the browser side is already gone."""
+        try:
+            write_message(stream, message)
+        except (BrokenPipeError, OSError) as exc:
+            logger.info("native messaging pipe closed during write: %s", exc)
+            return False
+        return True
+
     def serve(
         self,
         instream: BinaryIO | None = None,
@@ -251,13 +261,19 @@ class NativeHost:
                 message = read_message(instream)
             except NativeProtocolError as exc:
                 logger.error("protocol violation: %s", exc)
-                write_message(outstream, fail(ErrorCode.INVALID_REQUEST, str(exc)))
+                if not self._write_safe(outstream, fail(ErrorCode.INVALID_REQUEST, str(exc))):
+                    return 0
                 return 1
             if message is None:
                 logger.info("native host input closed, exiting")
                 return 0
             response = self.handle_message(message)
-            write_message(outstream, response)
+            if not self._write_safe(outstream, response):
+                # The browser closed the port while we were answering (popup
+                # closed, extension reloaded). Harmless: exit quietly instead
+                # of raising BrokenPipeError (PyInstaller would show a dialog).
+                logger.info("browser closed the port during write, exiting")
+                return 0
 
 
 def main(argv: list[str] | None = None) -> int:

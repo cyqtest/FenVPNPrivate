@@ -271,6 +271,22 @@ def test_dev_spawn_command_uses_python_module() -> None:
     ]
 
 
+def test_serve_exits_quietly_when_pipe_breaks(service_url, service) -> None:
+    instream = io.BytesIO()
+    write_message(instream, {"action": "get_state", "requestId": "r1"})
+    instream.seek(0)
+
+    class BrokenStream:
+        def write(self, _data):
+            raise BrokenPipeError(32, "Broken pipe")
+
+        def flush(self):
+            raise BrokenPipeError(32, "Broken pipe")
+
+    rc = _host(service_url, service).serve(instream=instream, outstream=BrokenStream())
+    assert rc == 0
+
+
 def test_spawns_core_service_on_demand(tmp_path, monkeypatch) -> None:
     port = _free_port()
     monkeypatch.setenv("FANVPN_DATA_DIR", str(tmp_path / "data"))
