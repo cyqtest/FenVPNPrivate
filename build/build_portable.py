@@ -91,11 +91,20 @@ def assemble() -> None:
     for item in HOST_FILES:
         shutil.copy2(ROOT / "installer" / "native-host" / item, hosts_dir / item)
     for item in ("native-host-chrome.cmd", "native-host-edge.cmd"):
-        shutil.copy2(ROOT / "build" / "templates" / item, hosts_dir / item)
+        target = hosts_dir / item
+        shutil.copy2(ROOT / "build" / "templates" / item, target)
+        _ensure_crlf(target)  # cmd.exe is picky about batch line endings
     for item in ("Register-NativeHosts.ps1", "Unregister-NativeHosts.ps1"):
         shutil.copy2(ROOT / "build" / "templates" / item, PORTABLE / item)
 
     shutil.copy2(ROOT / "build" / "templates" / "README-Portable.md", PORTABLE / "README-Portable.md")
+
+
+def _ensure_crlf(path: Path) -> None:
+    data = path.read_bytes()
+    text = data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+    if text != data:
+        path.write_bytes(text)
 
 
 def main() -> int:
