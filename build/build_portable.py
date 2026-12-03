@@ -31,10 +31,7 @@ ENTRY_POINTS = {
 }
 
 XRAY_FILES = ("xray.exe", "geoip.dat", "geosite.dat", "wintun.dll", "LICENSE", "LICENSE-Wintun")
-HOST_FILES = (
-    "com.fanvpnprivate.chrome.json",
-    "com.fanvpnprivate.edge.json",
-)
+LAUNCHERS = ("FanVPN-启动.cmd", "FanVPN-卸载.cmd")
 
 
 def run_pyinstaller(name: str, entry: Path) -> Path:
@@ -86,16 +83,10 @@ def assemble() -> None:
     shutil.copytree(ROOT / "extension" / "edge", PORTABLE / "extension" / "edge")
     shutil.copy2(ROOT / "extension" / "README.txt", PORTABLE / "extension" / "README.txt")
 
-    hosts_dir = PORTABLE / "hosts"
-    hosts_dir.mkdir()
-    for item in HOST_FILES:
-        shutil.copy2(ROOT / "installer" / "native-host" / item, hosts_dir / item)
-    for item in ("native-host-chrome.cmd", "native-host-edge.cmd"):
-        target = hosts_dir / item
+    for item in LAUNCHERS:
+        target = PORTABLE / item
         shutil.copy2(ROOT / "build" / "templates" / item, target)
         _ensure_crlf(target)  # cmd.exe is picky about batch line endings
-    for item in ("Register-NativeHosts.ps1", "Unregister-NativeHosts.ps1"):
-        shutil.copy2(ROOT / "build" / "templates" / item, PORTABLE / item)
 
     shutil.copy2(ROOT / "build" / "templates" / "README-Portable.md", PORTABLE / "README-Portable.md")
 

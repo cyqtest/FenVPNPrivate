@@ -10,8 +10,9 @@ import argparse
 import sys
 from pathlib import Path
 
-from agent import paths
+from agent import native_registry, paths
 from agent.core_service import CoreService
+from agent.errors import FanVPNError
 from agent.logger import configure_logging, get_logger
 from agent.service_http import make_server
 
@@ -19,6 +20,7 @@ logger = get_logger("agent.main")
 
 _EXIT_OK = 0
 _EXIT_BIND_FAILED = 3
+_EXIT_REGISTER_FAILED = 4
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -27,12 +29,45 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--data-dir", type=Path, default=None)
     parser.add_argument("--runtime-dir", type=Path, default=None)
     parser.add_argument("--xray", type=Path, default=None)
+    parser.add_argument(
+        "--register-hosts",
+        action="store_true",
+        help="register the native messaging hosts (HKCU), then exit",
+    )
+    parser.add_argument(
+        "--unregister-hosts",
+        action="store_true",
+        help="unregister the native messaging hosts (HKCU), then exit",
+    )
+    parser.add_argument(
+        "--no-register-hosts",
+        action="store_true",
+        help="skip automatic host registration at startup",
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     configure_logging(paths.logs_dir())
+
+    if args.unregister_hosts:
+        native_registry.unregister()
+        logger.info("native hosts unregistered via CLI, exiting")
+        return _EXIT_OK
+    if args.register_hosts:
+        try:
+            native_registry.register(service_port=args.port)
+        except FanVPNError as exc:
+            logger.error("native host registration failed: %s", exc, exc_info=True)
+            return _EXIT_REGISTER_FAILED
+        logger.info("native hosts registered via CLI, exiting")
+        return _EXIT_OK
+    if not args.no_register_hosts and paths.is_frozen():
+        try:
+            native_registry.register(service_port=args.port)
+        except FanVPNError as exc:
+            logger.warning("native host auto-registration skipped: %s", exc)
 
     service = CoreService(
         data_dir=args.data_dir or paths.data_dir(),
