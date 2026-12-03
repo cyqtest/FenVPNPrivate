@@ -84,6 +84,7 @@ def assemble() -> None:
 
     shutil.copytree(ROOT / "extension" / "chrome", PORTABLE / "extension" / "chrome")
     shutil.copytree(ROOT / "extension" / "edge", PORTABLE / "extension" / "edge")
+    shutil.copy2(ROOT / "extension" / "README.txt", PORTABLE / "extension" / "README.txt")
 
     hosts_dir = PORTABLE / "hosts"
     hosts_dir.mkdir()

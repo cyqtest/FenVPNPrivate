@@ -31,7 +31,10 @@ FanVPNPrivate-Portable/
    ```
 
 3. Chrome：打开 `chrome://extensions` → 开启「开发者模式」→「加载已解压的扩展程序」
-   → 选择 `extension\chrome`；Edge：打开 `edge://extensions` → 同样选择 `extension\edge`。
+   → 选择 **`extension\chrome`** 这个文件夹；Edge：打开 `edge://extensions`
+   → 同样选择 **`extension\edge`**。
+   ⚠ 不要选上一级 `extension` 目录本身——`manifest.json` 在 chrome\ 与 edge\ 子目录里，
+   选错会报「清单文件缺失或不可读取」（extension 目录下也有 README.txt 提示）。
 4. 核对扩展 ID：浏览器显示的 ID 必须与 `hosts\*.json` 中 `allowed_origins` 里的一致
    （本包已内置固定密钥，任何机器上加载 ID 都相同）。
    - Chrome：`kpeebmgeingaflmmcahkfajhnnncmbfc`
