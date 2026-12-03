@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import struct
 import subprocess
 import sys
@@ -128,12 +129,19 @@ class NativeHost:
             raise PerWindowError(ErrorCode.SERVICE_UNAVAILABLE, "core service is not running")
         command = self._service_spawn_command()
         logger.info("core service not reachable, spawning: %s", command)
+        # NativeHost itself is a PyInstaller onefile exe, so this process's
+        # environment carries _MEIPASS2 pointing at ITS extraction dir. A child
+        # CoreService.exe bootloader that sees _MEIPASS2 skips its own
+        # extraction and freezes forever inside a directory that is not its
+        # own (no socket, no logs, no Python). Always strip it.
+        env = {key: value for key, value in os.environ.items() if key != "_MEIPASS2"}
         self._process = subprocess.Popen(
             command,
             cwd=str(self.service_cwd),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             creationflags=_CREATE_NO_WINDOW,
+            env=env,
         )
         deadline = time.monotonic() + 20.0
         while time.monotonic() < deadline:

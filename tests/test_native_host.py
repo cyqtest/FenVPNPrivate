@@ -287,6 +287,46 @@ def test_serve_exits_quietly_when_pipe_breaks(service_url, service) -> None:
     assert rc == 0
 
 
+def test_ensure_service_strips_meipass2_from_child_env(monkeypatch, tmp_path) -> None:
+    """A spawned CoreService must never inherit NativeHost's _MEIPASS2.
+
+    NativeHost is itself a onefile exe; its _MEIPASS2 points at its own
+    extraction dir, and a child bootloader seeing it skips its own extraction
+    and hangs forever with no socket and no logs.
+    """
+    host = NativeHost(
+        browser="chrome",
+        service_url=f"http://127.0.0.1:{_free_port()}",
+        ensure_service=True,
+        service_cwd=tmp_path,
+    )
+    monkeypatch.setenv("_MEIPASS2", r"C:\fake\_MEI1234")
+
+    captured: dict = {}
+
+    class _InstantExit:
+        pid = 1
+
+        def poll(self):
+            return 1
+
+    def fake_popen(command, **kwargs):
+        captured["command"] = command
+        captured["env"] = kwargs.get("env")
+        return _InstantExit()
+
+    monkeypatch.setattr("agent.native_host.subprocess.Popen", fake_popen)
+
+    from agent.errors import PerWindowError
+
+    with pytest.raises(PerWindowError):
+        host._ensure_service()
+
+    assert captured["env"] is not None
+    assert "_MEIPASS2" not in captured["env"]
+    assert "PATH" in captured["env"]
+
+
 def test_spawns_core_service_on_demand(tmp_path, monkeypatch) -> None:
     port = _free_port()
     monkeypatch.setenv("PERWINDOW_DATA_DIR", str(tmp_path / "data"))
