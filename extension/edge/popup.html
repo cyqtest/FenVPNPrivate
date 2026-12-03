@@ -6,39 +6,65 @@
   <link rel="stylesheet" href="popup.css" />
 </head>
 <body>
-  <header>
-    <h1>FanVPN Private</h1>
-    <span id="mode" class="mode">-</span>
+  <div id="error-bar" class="error-bar" hidden>
+    <span id="error-text" class="error-text"></span>
+    <button id="error-close" class="icon-btn" title="关闭提示">×</button>
+  </div>
+
+  <header class="header">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">F</span>
+      <span class="name">FanVPN Private</span>
+    </div>
+    <span id="service-dot" class="dot" title="本地服务状态"></span>
   </header>
 
-  <section class="card">
-    <div class="row">
-      <span>浏览器代理</span>
-      <span id="status" class="status off">未连接</span>
+  <section id="switch" class="switch off" role="button" tabindex="0" aria-pressed="false">
+    <div class="switch-row">
+      <div class="switch-main">
+        <span id="status" class="status-text">未连接</span>
+        <span id="node" class="node-name">未选择节点</span>
+      </div>
+      <span id="toggle" class="toggle" aria-hidden="true"><span class="knob"></span></span>
     </div>
-    <div class="row">
-      <span>当前节点</span>
-      <span id="node">-</span>
-    </div>
-    <div class="row">
-      <span>本地端口</span>
-      <span id="port">-</span>
+    <div class="switch-foot">
+      <span id="port" class="muted"></span>
+      <span id="latency" class="latency" hidden></span>
+      <button id="test" class="mini-btn" hidden>测速</button>
     </div>
   </section>
 
-  <section class="card">
-    <label for="nodes">节点</label>
-    <select id="nodes"></select>
+  <section class="seg-group" role="group" aria-label="节点模式">
+    <button id="mode-shared" class="seg" type="button">共享节点</button>
+    <button id="mode-independent" class="seg" type="button">浏览器独立</button>
   </section>
 
-  <section class="actions">
-    <button id="connect" class="primary">连接</button>
-    <button id="disconnect">断开</button>
-    <button id="test">测试节点</button>
+  <section class="nodes">
+    <div class="nodes-head">
+      <span class="section-title">节点</span>
+      <span id="node-count" class="muted"></span>
+    </div>
+    <ul id="node-list" class="node-list"></ul>
+    <div id="nodes-empty" class="empty" hidden>
+      还没有节点。在下方粘贴 <code>vless://</code> 或 <code>vmess://</code> 链接即可添加。
+    </div>
+    <div class="import">
+      <input id="import-uri" type="text" placeholder="粘贴 vless:// 或 vmess:// 链接"
+             spellcheck="false" autocomplete="off" />
+      <button id="import-btn" class="add-btn" type="button">添加</button>
+    </div>
   </section>
 
-  <pre id="test-result" class="result" hidden></pre>
-  <p id="error" class="error" hidden></p>
+  <details class="advanced">
+    <summary>高级</summary>
+    <div class="adv-row">
+      <span>路由模式</span>
+      <div class="seg-group small" role="group" aria-label="路由模式">
+        <button id="route-smart" class="seg" type="button">智能</button>
+        <button id="route-global" class="seg" type="button">全局</button>
+      </div>
+    </div>
+  </details>
 
   <script src="popup.js" type="module"></script>
 </body>

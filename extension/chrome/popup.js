@@ -1,104 +1,247 @@
 // FanVPN Private popup: renders state from the service worker and forwards
 // user actions. All core interaction lives in background.js.
+//
+// Response contract: background handlers wrap their result as
+// {success:true, data}; when the inner result itself carries a success flag
+// (service-level failure), send() unwraps it so callers see one shape.
 
 import { FANVPN } from "./config.js";
 
 const els = {
-  mode: document.getElementById("mode"),
+  errorBar: document.getElementById("error-bar"),
+  errorText: document.getElementById("error-text"),
+  errorClose: document.getElementById("error-close"),
+  serviceDot: document.getElementById("service-dot"),
+  switch: document.getElementById("switch"),
   status: document.getElementById("status"),
   node: document.getElementById("node"),
   port: document.getElementById("port"),
-  nodes: document.getElementById("nodes"),
-  connect: document.getElementById("connect"),
-  disconnect: document.getElementById("disconnect"),
+  latency: document.getElementById("latency"),
   test: document.getElementById("test"),
-  testResult: document.getElementById("test-result"),
-  error: document.getElementById("error"),
+  modeShared: document.getElementById("mode-shared"),
+  modeIndependent: document.getElementById("mode-independent"),
+  nodeList: document.getElementById("node-list"),
+  nodesEmpty: document.getElementById("nodes-empty"),
+  nodeCount: document.getElementById("node-count"),
+  importUri: document.getElementById("import-uri"),
+  importBtn: document.getElementById("import-btn"),
+  routeSmart: document.getElementById("route-smart"),
+  routeGlobal: document.getElementById("route-global"),
 };
 
+let enabled = false;
+let busy = false;
+
 function showError(message) {
-  els.error.textContent = message || "";
-  els.error.hidden = !message;
+  els.errorText.textContent = message || "";
+  els.errorBar.hidden = !message;
+}
+
+function setBusy(b, label) {
+  busy = b;
+  document.body.classList.toggle("busy", b);
+  if (b && label) els.status.textContent = label;
 }
 
 function send(type, extra = {}) {
   return new Promise((resolve) => {
     chrome.runtime.sendMessage({ type, ...extra }, (response) => {
-      resolve(response || { success: false, message: "后台未响应" });
+      if (!response) {
+        resolve({ success: false, message: "后台未响应" });
+        return;
+      }
+      const inner = response.data;
+      if (response.success && inner && typeof inner.success === "boolean") {
+        resolve(inner);
+      } else {
+        resolve(response);
+      }
     });
   });
 }
 
-function render(state, enabled, lastError) {
+function escapeText(target, text) {
+  target.textContent = text;
+  return target;
+}
+
+function render(state) {
   const browser = state.browsers[FANVPN.browserId];
-  const modeText = state.settings.mode === "shared" ? "共享节点" : "浏览器独立节点";
-  els.mode.textContent = modeText;
-  els.port.textContent = String(browser.local_port);
-  els.status.textContent = enabled ? "已连接" : "未连接";
-  els.status.className = `status ${enabled ? "on" : "off"}`;
-  els.node.textContent = browser.node_name || "-";
+  const { settings, nodes } = state;
 
-  els.connect.disabled = enabled;
-  els.disconnect.disabled = !enabled;
+  els.serviceDot.className = "dot on";
 
-  els.nodes.innerHTML = "";
-  for (const node of state.nodes) {
-    const option = document.createElement("option");
-    option.value = node.id;
-    option.textContent = `${node.name}（${node.protocol}）`;
-    els.nodes.appendChild(option);
-  }
-  const selected = state.settings.mode === "shared"
-    ? state.settings.shared_node_id
+  enabled = !!browser.enabled;
+  els.switch.classList.toggle("on", enabled);
+  els.switch.setAttribute("aria-pressed", String(enabled));
+  if (!busy) els.status.textContent = enabled ? "已连接" : "未连接";
+  els.port.textContent = `本地端口 ${browser.local_port}`;
+  els.test.hidden = !enabled;
+
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const effectiveId = settings.mode === "shared"
+    ? settings.shared_node_id
+    : browser.node_id || settings.shared_node_id;
+  const effective = byId.get(effectiveId);
+  els.node.textContent = effective ? effective.name : "未选择节点";
+
+  // segmented controls
+  els.modeShared.classList.toggle("active", settings.mode === "shared");
+  els.modeIndependent.classList.toggle("active", settings.mode !== "shared");
+  els.routeSmart.classList.toggle("active", settings.route_mode === "smart");
+  els.routeGlobal.classList.toggle("active", settings.route_mode !== "smart");
+
+  // node list
+  const selectedId = settings.mode === "shared"
+    ? settings.shared_node_id
     : browser.node_id;
-  if (selected) els.nodes.value = selected;
-  showError(lastError);
+  els.nodeList.innerHTML = "";
+  for (const node of nodes) {
+    const li = document.createElement("li");
+    li.className = node.id === selectedId ? "node-item selected" : "node-item";
+    li.dataset.id = node.id;
+
+    const radio = document.createElement("span");
+    radio.className = "radio";
+
+    const info = document.createElement("span");
+    info.className = "node-info";
+    const title = document.createElement("span");
+    title.className = "node-title";
+    escapeText(title, node.name);
+    const badge = document.createElement("span");
+    badge.className = "badge";
+    escapeText(badge, node.protocol);
+    title.appendChild(badge);
+    const sub = document.createElement("span");
+    sub.className = "node-sub";
+    escapeText(sub, `${node.server}:${node.port}`);
+    info.append(title, sub);
+
+    const del = document.createElement("button");
+    del.className = "del";
+    del.type = "button";
+    del.title = "删除节点";
+    del.textContent = "×";
+
+    li.append(radio, info, del);
+    els.nodeList.appendChild(li);
+  }
+  els.nodeCount.textContent = nodes.length ? `${nodes.length} 个` : "";
+  els.nodesEmpty.hidden = nodes.length > 0;
 }
 
 async function refresh() {
   const response = await send("ui-state");
   if (!response.success) {
-    showError(response.message || "无法连接本地服务，请确认 FanVPN Core Service 正在运行");
+    els.serviceDot.className = "dot off";
+    els.status.textContent = "服务未运行";
+    els.switch.classList.remove("on");
+    showError(
+      (response.message || "无法连接本地服务")
+        + "。首次使用请双击便携包里的 FanVPN-启动.cmd；本机已装好后点击任意按钮会自动拉起服务。",
+    );
     return;
   }
-  const { state, enabled, lastError } = response.data;
-  render(state, enabled, lastError);
+  const { state, enabled: enabledFlag, lastError } = response.data;
+  enabled = !!enabledFlag;
+  render(state);
+  if (lastError) showError(lastError);
 }
 
-els.connect.addEventListener("click", async () => {
-  els.connect.disabled = true;
-  const response = await send("connect");
-  if (!response.success) showError(response.message);
+async function withBusy(label, action) {
+  if (busy) return;
+  setBusy(true, label);
+  const response = await action();
+  setBusy(false);
+  if (!response.success) {
+    showError(response.message || "操作失败");
+    if (els.latency) els.latency.hidden = true;
+  }
   await refresh();
+}
+
+// -- events ------------------------------------------------------------------
+
+els.switch.addEventListener("click", () => {
+  withBusy(enabled ? "断开中…" : "连接中…", () => send(enabled ? "disconnect" : "connect"));
 });
 
-els.disconnect.addEventListener("click", async () => {
-  els.disconnect.disabled = true;
-  const response = await send("disconnect");
-  if (!response.success) showError(response.message);
-  await refresh();
-});
-
-els.test.addEventListener("click", async () => {
-  els.test.disabled = true;
-  els.testResult.hidden = true;
-  const response = await send("test");
-  els.test.disabled = false;
-  els.testResult.hidden = false;
-  if (response.success) {
-    const data = response.data;
-    els.testResult.textContent = `连通：${data.status_line}（${data.latency_ms}ms）`;
-    showError("");
-  } else {
-    els.testResult.textContent = "测试失败";
-    showError(response.message);
+els.switch.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" || event.key === " ") {
+    event.preventDefault();
+    els.switch.click();
   }
 });
 
-els.nodes.addEventListener("change", async () => {
-  const response = await send("selectNode", { nodeId: els.nodes.value });
-  if (!response.success) showError(response.message);
-  await refresh();
+els.modeShared.addEventListener("click", () => {
+  withBusy(null, () => send("setMode", { mode: "shared" }));
 });
+
+els.modeIndependent.addEventListener("click", () => {
+  withBusy(null, () => send("setMode", { mode: "independent" }));
+});
+
+els.routeSmart.addEventListener("click", () => {
+  withBusy(null, () => send("setRouteMode", { routeMode: "smart" }));
+});
+
+els.routeGlobal.addEventListener("click", () => {
+  withBusy(null, () => send("setRouteMode", { routeMode: "global" }));
+});
+
+els.nodeList.addEventListener("click", async (event) => {
+  const del = event.target.closest(".del");
+  const item = event.target.closest(".node-item");
+  if (!item) return;
+  const nodeId = item.dataset.id;
+  if (del) {
+    withBusy(null, () => send("deleteNode", { nodeId }));
+  } else {
+    withBusy(null, () => send("selectNode", { nodeId }));
+  }
+});
+
+els.test.addEventListener("click", (event) => {
+  event.stopPropagation();
+  if (busy) return;
+  setBusy(true, "测速中…");
+  send("test").then((response) => {
+    setBusy(false);
+    els.latency.hidden = !response.success;
+    if (response.success) {
+      els.latency.textContent = `${response.data.latency_ms} ms`;
+      showError("");
+    } else {
+      showError(response.message || "测试失败");
+    }
+    refresh();
+  });
+});
+
+async function importNode() {
+  const uri = els.importUri.value.trim();
+  if (!uri) {
+    showError("请先粘贴 vless:// 或 vmess:// 链接");
+    return;
+  }
+  setBusy(true, "添加中…");
+  const response = await send("importNode", { uri });
+  setBusy(false);
+  if (!response.success) {
+    showError(response.message || "导入失败，请检查链接格式");
+    return;
+  }
+  els.importUri.value = "";
+  showError("");
+  await refresh();
+}
+
+els.importBtn.addEventListener("click", importNode);
+els.importUri.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") importNode();
+});
+
+els.errorClose.addEventListener("click", () => showError(""));
 
 refresh();

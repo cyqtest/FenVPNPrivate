@@ -128,6 +128,38 @@ async function selectNode(nodeId) {
   return response;
 }
 
+async function importNode(uri) {
+  const response = await client.call("import_node", { uri });
+  if (response && response.success === true) {
+    await refreshFromCore();
+  }
+  return response;
+}
+
+async function setMode(mode) {
+  const response = await client.call("set_mode", { mode });
+  if (response && response.success === true) {
+    await refreshFromCore();
+  }
+  return response;
+}
+
+async function deleteNode(nodeId) {
+  const response = await client.call("delete_node", { id: nodeId });
+  if (response && response.success === true) {
+    await refreshFromCore();
+  }
+  return response;
+}
+
+async function setRouteMode(routeMode) {
+  const response = await client.call("set_route_mode", { route_mode: routeMode });
+  if (response && response.success === true) {
+    await refreshFromCore();
+  }
+  return response;
+}
+
 async function uiState() {
   await refreshFromCore();
   const stored = await chrome.storage.local.get({
@@ -155,6 +187,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     disconnect: () => disconnect(),
     test: () => testBrowser(),
     selectNode: () => selectNode(message.nodeId),
+    importNode: () => importNode(message.uri),
+    setMode: () => setMode(message.mode),
+    deleteNode: () => deleteNode(message.nodeId),
+    setRouteMode: () => setRouteMode(message.routeMode),
   };
   const handler = handlers[message && message.type];
   if (!handler) {
