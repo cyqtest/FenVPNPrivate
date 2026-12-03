@@ -46,6 +46,7 @@ ACTIONS = frozenset(
         "delete_node",
         "import_node",
         "import_nodes",
+        "delete_all_nodes",
         "set_mode",
         "set_shared_node",
         "set_route_mode",
@@ -97,6 +98,7 @@ class CoreService:
             "delete_node": self._delete_node,
             "import_node": self._import_node,
             "import_nodes": self._import_nodes,
+            "delete_all_nodes": self._delete_all_nodes,
             "set_mode": self._set_mode,
             "set_shared_node": self._set_shared_node,
             "set_route_mode": self._set_route_mode,
@@ -405,6 +407,34 @@ class CoreService:
         self.storage.delete_node(node_id)
         self._sync_xray()
         return {"id": node_id, "deleted": True}
+
+    def _delete_all_nodes(self, _payload: dict[str, Any]) -> dict[str, Any]:
+        """Wipe every node; release all assignments so in-use nodes are free.
+
+        Browsers are disconnected (profiles reset) and the shared node is
+        cleared before the nodes go away, then the config is re-synced, which
+        also stops Xray because nothing is assigned anymore.
+        """
+        settings = self.storage.get_settings()
+        for profile in self.storage.list_browser_profiles():
+            self.storage.set_browser_profile(
+                profile["browser_id"],
+                enabled=False,
+                node_id=None,
+                local_port=self.inbound_ports.get(
+                    profile["browser_id"], BROWSER_INBOUNDS[profile["browser_id"]][1]
+                ),
+                last_status="disconnected",
+            )
+        self.storage.set_settings(
+            mode=settings["mode"], shared_node_id=None, route_mode=settings["route_mode"]
+        )
+        nodes = self.storage.list_nodes()
+        for node in nodes:
+            self.storage.delete_node(node.id)
+        self._sync_xray()
+        logger.info("deleted all nodes: %d", len(nodes))
+        return {"deleted": len(nodes)}
 
     def _set_mode(self, payload: dict[str, Any]) -> dict[str, Any]:
         mode = str(payload.get("mode") or "").strip().lower()

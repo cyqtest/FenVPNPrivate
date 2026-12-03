@@ -272,3 +272,25 @@ def test_test_nodes_requires_nodes(service) -> None:
     envelope = service.handle("test_nodes", {})
     assert envelope["success"] is False
     assert envelope["code"] == ErrorCode.NODE_NOT_FOUND
+
+
+def test_delete_all_nodes_releases_assignments(service) -> None:
+    node = service.handle("import_node", {"uri": VLESS_US})["data"]
+    service.handle("set_shared_node", {"node_id": node["id"]})
+    assert service.handle("connect_browser", {"browser": "chrome"})["success"] is True
+    assert service.handle("get_state", {})["data"]["browsers"]["chrome"]["enabled"] is True
+
+    envelope = service.handle("delete_all_nodes", {})
+    assert envelope["success"] is True, envelope
+    assert envelope["data"]["deleted"] == 1
+
+    state = service.handle("get_state", {})["data"]
+    assert state["nodes"] == []
+    assert state["browsers"]["chrome"]["enabled"] is False
+    assert state["browsers"]["chrome"]["node_id"] is None
+    assert state["settings"]["shared_node_id"] is None
+    assert state["xray"]["running"] is False
+
+    # Nothing left: deleting again reports zero, not an error.
+    again = service.handle("delete_all_nodes", {})
+    assert again["data"]["deleted"] == 0

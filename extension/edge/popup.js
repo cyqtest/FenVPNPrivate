@@ -24,6 +24,7 @@ const els = {
   nodesEmpty: document.getElementById("nodes-empty"),
   nodeCount: document.getElementById("node-count"),
   speedtest: document.getElementById("speedtest"),
+  clearNodes: document.getElementById("clear-nodes"),
   importUri: document.getElementById("import-uri"),
   importBtn: document.getElementById("import-btn"),
   routeSmart: document.getElementById("route-smart"),
@@ -170,6 +171,7 @@ function render(state) {
   }
   els.nodeCount.textContent = nodes.length ? `${nodes.length} 个` : "";
   els.speedtest.hidden = nodes.length === 0;
+  els.clearNodes.hidden = nodes.length === 0;
   els.nodesEmpty.hidden = nodes.length > 0;
   latestNodes = nodes.map((node) => node.id);
 }
@@ -299,6 +301,22 @@ async function runSpeedTest() {
 }
 
 els.speedtest.addEventListener("click", runSpeedTest);
+
+els.clearNodes.addEventListener("click", async () => {
+  if (busy || !latestNodes.length) return;
+  if (!window.confirm(`确定删除全部 ${latestNodes.length} 个节点？此操作不可恢复。`)) return;
+  setBusy(true, "删除中…");
+  const response = await send("deleteAllNodes");
+  setBusy(false);
+  if (!response.success) {
+    showError(response.message || "删除失败");
+    return;
+  }
+  speedResults = {};
+  chrome.storage.local.set({ speedResults });
+  showBar(`已删除 ${response.data.deleted} 个节点`, true);
+  await refresh();
+});
 
 async function importNode() {
   const uris = extractUris(els.importUri.value);
