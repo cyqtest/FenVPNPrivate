@@ -67,6 +67,11 @@ body {
   word-break: break-all;
 }
 
+/* author display:flex would beat the UA rule for [hidden]; re-assert it */
+.error-bar[hidden] {
+  display: none;
+}
+
 .error-bar.success {
   background: var(--ok-soft);
   color: var(--ok);

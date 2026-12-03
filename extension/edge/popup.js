@@ -33,6 +33,7 @@ const els = {
 let enabled = false;
 let busy = false;
 let speedResults = {}; // node_id -> {ok, latency_ms}; persisted in chrome.storage.local
+let latestNodes = []; // last rendered node ids, used to chunk the speed test
 
 function showError(message) {
   showBar(message, false);
@@ -170,6 +171,7 @@ function render(state) {
   els.nodeCount.textContent = nodes.length ? `${nodes.length} 个` : "";
   els.speedtest.hidden = nodes.length === 0;
   els.nodesEmpty.hidden = nodes.length > 0;
+  latestNodes = nodes.map((node) => node.id);
 }
 
 async function refresh() {
@@ -260,25 +262,43 @@ els.test.addEventListener("click", (event) => {
   });
 });
 
-els.speedtest.addEventListener("click", () => {
-  if (busy) return;
+// Test in small batches so each node's latency appears (and re-sorts) live.
+const SPEEDTEST_BATCH = 10;
+
+async function runSpeedTest() {
+  if (busy || !latestNodes.length) return;
+  // Freeze the id order once: re-rendering between batches re-sorts the list,
+  // and slicing a moving list would skip or re-test nodes.
+  const ids = [...latestNodes];
+  const total = ids.length;
+  const tested = [];
   setBusy(true, "一键测速中…");
-  send("testNodes").then((response) => {
-    setBusy(false);
-    if (!response.success) {
-      showError(response.message || "一键测速失败");
-    } else {
-      const results = response.data.results || [];
-      for (const item of results) {
+  try {
+    for (let start = 0; start < total; start += SPEEDTEST_BATCH) {
+      const chunk = ids.slice(start, start + SPEEDTEST_BATCH);
+      const done = Math.min(start + SPEEDTEST_BATCH, total);
+      setBusy(true, `一键测速中 ${done}/${total}…`);
+      const response = await send("testNodes", { nodeIds: chunk });
+      if (!response.success) {
+        showError(response.message || "一键测速失败");
+        return;
+      }
+      for (const item of response.data.results || []) {
         speedResults[item.node_id] = { ok: item.ok, latency_ms: item.latency_ms };
+        tested.push(item);
       }
       chrome.storage.local.set({ speedResults });
-      const okCount = results.filter((item) => item.ok).length;
-      showBar(`测速完成：可用 ${okCount} 个，超时 ${results.length - okCount} 个`, true);
+      await refresh();
     }
-    refresh();
-  });
-});
+    const okCount = tested.filter((item) => item.ok).length;
+    showBar(`测速完成：可用 ${okCount} 个，超时 ${tested.length - okCount} 个`, true);
+  } finally {
+    setBusy(false);
+    await refresh();
+  }
+}
+
+els.speedtest.addEventListener("click", runSpeedTest);
 
 async function importNode() {
   const uris = extractUris(els.importUri.value);
