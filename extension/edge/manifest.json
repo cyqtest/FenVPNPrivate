@@ -3,7 +3,11 @@
   "name": "FanVPN Private",
   "version": "0.1.0",
   "description": "FanVPN Private 浏览器代理控制（Edge 版）",
-  "permissions": ["proxy", "storage", "nativeMessaging"],
+  "permissions": [
+    "proxy",
+    "storage",
+    "nativeMessaging"
+  ],
   "background": {
     "service_worker": "background.js",
     "type": "module"
@@ -11,5 +15,6 @@
   "action": {
     "default_popup": "popup.html",
     "default_title": "FanVPN Private"
-  }
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvXlF+KNZp5b014z11Ap1yudguBA2R8sWmD45C6TsgJHZU378PC6T4lIjJZRuWxQaZl7xKIf4Byg+aRnZNN5O2zVi9U2OwLQHxaki2AibmnEJ7wdi2wvvTqNZqrGkzCFPR6vw0U8N1jPuIfDg+AMTqWrg8eag0XTxIyAynkut52hbQ5gpuFNnRIJndnEXB5wXNMDVtwgTxecwNuCocQ+GPAmu23wX0CQVBzOnY9eYaimPoMKDE5wWf+xOamP4XPp3UbceTp7g6EtjxPN/b7mis/4a3Vn6LVG4yyb6U5N/+52a7LYQUR1oAwB6TSO3q32ufl6YFaYjwEboXuTNatn4TQIDAQAB"
 }

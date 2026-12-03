@@ -233,6 +233,32 @@ def test_stdio_session_serves_until_eof(service_url, service) -> None:
 # -- auto-spawn of the real Core Service (agent.main) ---------------------------
 
 
+def test_frozen_spawn_command_uses_core_service_exe(monkeypatch) -> None:
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    host = NativeHost(browser="chrome", ensure_service=False)
+    expected = [
+        str(Path(sys.executable).resolve().parent / "CoreService.exe"),
+        "--port",
+        "37651",
+    ]
+    assert host._service_spawn_command() == expected
+
+
+def test_dev_spawn_command_uses_python_module() -> None:
+    host = NativeHost(
+        browser="chrome",
+        ensure_service=False,
+        service_url="http://127.0.0.1:12345",
+    )
+    assert host._service_spawn_command() == [
+        sys.executable,
+        "-m",
+        "agent.main",
+        "--port",
+        "12345",
+    ]
+
+
 def test_spawns_core_service_on_demand(tmp_path, monkeypatch) -> None:
     port = _free_port()
     monkeypatch.setenv("FANVPN_DATA_DIR", str(tmp_path / "data"))

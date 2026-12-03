@@ -3,5 +3,7 @@
   "description": "FanVPN Private native messaging host (Chrome)",
   "path": "native-host-chrome.cmd",
   "type": "stdio",
-  "allowed_origins": ["chrome-extension://EXTENSION_ID_PLACEHOLDER/"]
+  "allowed_origins": [
+    "chrome-extension://kpeebmgeingaflmmcahkfajhnnncmbfc/"
+  ]
 }

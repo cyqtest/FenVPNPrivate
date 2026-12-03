@@ -3,7 +3,11 @@
   "name": "FanVPN Private",
   "version": "0.1.0",
   "description": "FanVPN Private 浏览器代理控制（Chrome 版）",
-  "permissions": ["proxy", "storage", "nativeMessaging"],
+  "permissions": [
+    "proxy",
+    "storage",
+    "nativeMessaging"
+  ],
   "background": {
     "service_worker": "background.js",
     "type": "module"
@@ -11,5 +15,6 @@
   "action": {
     "default_popup": "popup.html",
     "default_title": "FanVPN Private"
-  }
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArGE+MrEaptgVVEzW1fHyNjFVDayeJFGFW2fey+zPPaeJNZckB+mm95VgQ3cZ8XYc1vGN5nmCqLDT0Xx/Du7lwb4vLYTQgQ1MB09dMIumPVRKvYc4HuCwEjoitkrr9j8V3PKqemGSpLpaJGFfwkVEqVwNPUDc7bmUeDyMiwWJgy9vY+zcEAzxsxPFmvjqTiL6Qggf9Iq9e+Mr+ghhUm1xvt7n/nELsIqqRN6+mGwFAxARXOU1IauIx8+cgLsFy+uPnWcz6xUP2AN1c2Nu9YWba6oN+o2z2xIeynIXCQkW2EA6h5xWtVqaODtHD3DciOXntmlyqXEfZjhMYsmFzvCkbwIDAQAB"
 }

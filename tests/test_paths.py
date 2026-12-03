@@ -36,3 +36,18 @@ def test_xray_path_falls_back_to_bundle(monkeypatch) -> None:
     monkeypatch.delenv("FANVPN_XRAY_PATH", raising=False)
     monkeypatch.setenv("LOCALAPPDATA", str(Path("Z:/no-such-place")))
     assert paths.xray_path() == paths.package_root() / "Xray-windows-64" / "xray.exe"
+
+
+def test_frozen_resolves_relative_to_executable(monkeypatch) -> None:
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    assert paths.is_frozen() is True
+    assert paths.app_dir() == Path(sys.executable).resolve().parent
+
+
+def test_xray_path_frozen_prefers_app_dir(tmp_path, monkeypatch) -> None:
+    fake_exe = tmp_path / "CoreService.exe"
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(fake_exe))
+    monkeypatch.delenv("FANVPN_XRAY_PATH", raising=False)
+    monkeypatch.setenv("LOCALAPPDATA", str(Path("Z:/no-such-place")))
+    assert paths.xray_path() == tmp_path / "xray.exe"

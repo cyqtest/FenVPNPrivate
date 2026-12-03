@@ -96,7 +96,7 @@ class NativeHost:
         self.service_url = service_url.rstrip("/")
         self.request_timeout = request_timeout
         self.ensure_service = ensure_service
-        self.service_cwd = Path(service_cwd) if service_cwd else paths.package_root()
+        self.service_cwd = Path(service_cwd) if service_cwd else paths.app_dir()
         self._data_dir = Path(data_dir) if data_dir else paths.data_dir()
         self._spawn_command = service_command
         self._process: subprocess.Popen[bytes] | None = None
@@ -111,18 +111,22 @@ class NativeHost:
     def _service_reachable(self) -> bool:
         return connectivity.is_port_open(self._service_port(), timeout=0.5)
 
+    def _service_spawn_command(self) -> list[str]:
+        """Command that starts the Core Service (frozen exe or python -m)."""
+        if self._spawn_command:
+            return list(self._spawn_command)
+        port = str(self._service_port())
+        if paths.is_frozen():
+            exe_dir = Path(sys.executable).resolve().parent
+            return [str(exe_dir / "CoreService.exe"), "--port", port]
+        return [sys.executable, "-m", "agent.main", "--port", port]
+
     def _ensure_service(self) -> None:
         if self._service_reachable():
             return
         if not self.ensure_service:
             raise FanVPNError(ErrorCode.SERVICE_UNAVAILABLE, "core service is not running")
-        command = self._spawn_command or [
-            sys.executable,
-            "-m",
-            "agent.main",
-            "--port",
-            str(self._service_port()),
-        ]
+        command = self._service_spawn_command()
         logger.info("core service not reachable, spawning: %s", command)
         self._process = subprocess.Popen(
             command,

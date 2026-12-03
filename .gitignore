@@ -24,3 +24,9 @@ logs/
 
 # Agent temp workspace
 .agent-test/
+
+# Build artifacts and secrets
+dist/
+build/pyinstaller/
+build/extension-keys/
+*.spec
