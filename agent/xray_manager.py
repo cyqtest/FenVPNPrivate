@@ -144,28 +144,63 @@ class XrayManager:
         return self._process.pid
 
     def stop(self, timeout: float = _GRACEFUL_STOP_TIMEOUT) -> None:
-        """Stop gracefully (console event) first, then force-kill on timeout."""
+        """Stop gracefully (console event) first, then force-kill on timeout.
+
+        Cleanup must never raise: a broken process handle here must not turn a
+        speed test or a disconnect into an HTTP 500. Every step degrades to the
+        next one and only logs.
+        """
         process = self._process
         if process is None:
             return
-        if process.poll() is None:
-            try:
-                process.send_signal(signal.CTRL_BREAK_EVENT)
-            except (OSError, ValueError, SystemError):
-                # The frozen --noconsole service has no console, so
-                # GenerateConsoleCtrlEvent always fails there; depending on the
-                # failure mode it surfaces as OSError WinError 6 or as
-                # SystemError wrapping it. TerminateProcess needs neither.
-                logger.warning("ctrl-break signal failed, terminating pid=%s", process.pid)
-                process.terminate()
-            try:
-                process.wait(timeout=timeout)
-            except subprocess.TimeoutExpired:
-                logger.warning("graceful stop timed out, killing pid=%s", process.pid)
-                process.kill()
-                process.wait(timeout=timeout)
-        logger.info("xray stopped pid=%s rc=%s", process.pid, process.returncode)
         self._process = None
+        if process.poll() is not None:
+            logger.info("xray already stopped pid=%s rc=%s", process.pid, process.returncode)
+            return
+        graceful = True
+        try:
+            process.send_signal(signal.CTRL_BREAK_EVENT)
+        except (OSError, ValueError, SystemError):
+            # The frozen --noconsole service has no console, so
+            # GenerateConsoleCtrlEvent always fails there; depending on the
+            # failure mode it surfaces as OSError WinError 6 or as
+            # SystemError wrapping it. TerminateProcess needs neither.
+            graceful = False
+            logger.warning("ctrl-break signal failed, terminating pid=%s", process.pid)
+            self._force_stop(process)
+        rc = self._reap(process, timeout)
+        if rc is None and process.poll() is None:
+            logger.warning("graceful stop timed out, killing pid=%s", process.pid)
+            self._force_stop(process)
+            rc = self._reap(process, timeout)
+        logger.info("xray stopped pid=%s rc=%s", process.pid, rc)
+
+    @staticmethod
+    def _force_stop(process: subprocess.Popen) -> None:
+        """terminate(), then kill() as the next notch; never raises."""
+        for method_name in ("terminate", "kill"):
+            try:
+                if process.poll() is not None:
+                    return
+                getattr(process, method_name)()
+                return
+            except (OSError, ValueError, SystemError) as exc:
+                logger.warning("xray %s failed for pid=%s: %s", method_name, process.pid, exc)
+        # fallthrough: both attempts failed; _reap logs the outcome
+
+    @staticmethod
+    def _reap(process: subprocess.Popen, timeout: float) -> int | None:
+        """Wait for exit; an unusable handle must not propagate (WinError 6).
+
+        Returns the exit code, or None when the wait failed/timed out.
+        """
+        try:
+            return process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            logger.warning("xray stop timed out after %.1fs pid=%s", timeout, process.pid)
+        except (OSError, ValueError, SystemError) as exc:
+            logger.warning("xray wait failed for pid=%s: %s", process.pid, exc)
+        return None
 
     def restart(self) -> int:
         """Restart Xray and return the new child pid."""

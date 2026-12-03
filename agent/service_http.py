@@ -163,6 +163,15 @@ class ServiceHTTPRequestHandler(BaseHTTPRequestHandler):
         logger.debug("http %s", fmt % args)
 
 
+class _LockedThreadingHTTPServer(ThreadingHTTPServer):
+    # HTTPServer sets allow_reuse_address = 1. On Windows that translates to
+    # SO_REUSEADDR, which lets a SECOND core service bind 37651 successfully
+    # instead of failing — silently defeating the port-as-single-instance-lock
+    # design (two managers then fight over the same Xray child). This project
+    # is Windows-only, so reuse must simply stay off.
+    allow_reuse_address = False
+
+
 def make_server(
     service: CoreService,
     *,
@@ -174,12 +183,13 @@ def make_server(
     """Create (not start) the local API server bound to 127.0.0.1.
 
     The bearer token is created/loaded before binding so a client that sees the
-    port open can immediately read the token file.
+    port open can immediately read the token file. The bind doubles as the
+    single-instance lock: a second service gets WinError 10048 and exits.
     """
     if host not in ("127.0.0.1", "localhost"):
         raise ValueError("the Core Service API must bind to 127.0.0.1")
     token = service.get_token()
-    server = ThreadingHTTPServer((host, port), ServiceHTTPRequestHandler)
+    server = _LockedThreadingHTTPServer((host, port), ServiceHTTPRequestHandler)
     server.service = service  # type: ignore[attr-defined]
     server.token = token  # type: ignore[attr-defined]
     server.allowed_origins = tuple(allowed_origins)  # type: ignore[attr-defined]

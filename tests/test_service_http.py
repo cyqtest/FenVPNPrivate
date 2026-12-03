@@ -176,3 +176,18 @@ def test_shutdown_action_responds_ok(server, service) -> None:
 def test_make_server_refuses_non_loopback_host(service) -> None:
     with pytest.raises(ValueError):
         make_server(service, host="0.0.0.0", port=_free_port())
+
+
+def test_second_bind_fails_port_is_single_instance_lock(service) -> None:
+    """A second core service must NOT be able to bind the same port.
+
+    HTTPServer's allow_reuse_address=1 maps to SO_REUSEADDR on Windows, which
+    lets two instances bind 37651 simultaneously; two managers then fight over
+    one Xray child. The lock must fail loudly instead.
+    """
+    srv = make_server(service, port=_free_port(), requests_per_minute=5)
+    try:
+        with pytest.raises(OSError):
+            make_server(service, port=srv.server_address[1], requests_per_minute=5)
+    finally:
+        srv.server_close()

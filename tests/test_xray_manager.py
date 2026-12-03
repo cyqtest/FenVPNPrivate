@@ -67,6 +67,45 @@ def test_stop_falls_back_to_terminate_when_signal_raises_system_error(tmp_path) 
     assert manager._process is None
 
 
+class _BrokenProcess:
+    """Every handle operation fails (vanished child, WinError 6 everywhere).
+
+    Mirrors a real crash from the field: ctrl-break fails, terminate fails,
+    and wait() raises SystemError wrapping the invalid handle. Cleanup must
+    degrade to logs, never bubble into a business action.
+    """
+
+    def __init__(self) -> None:
+        self.pid = 5150
+        self.returncode = None
+
+    def poll(self):
+        return self.returncode
+
+    def send_signal(self, _sig):
+        raise OSError(6, "The handle is invalid")
+
+    def terminate(self):
+        raise SystemError("<built-in function monotonic> returned a result with an exception set")
+
+    def kill(self):
+        raise OSError(6, "The handle is invalid")
+
+    def wait(self, timeout=None):
+        raise SystemError("<built-in function monotonic> returned a result with an exception set")
+
+
+def test_stop_survives_a_completely_broken_process_handle(tmp_path) -> None:
+    manager = XrayManager(XRAY, tmp_path / "config.json")
+    fake = _BrokenProcess()
+    manager._process = fake  # noqa: SLF001 - unit-level process handling test
+
+    manager.stop(timeout=0.01)  # must not raise
+
+    assert manager._process is None
+    assert fake.returncode is None
+
+
 def _socks_config(port: int) -> dict[str, Any]:
     return {
         "inbounds": [
