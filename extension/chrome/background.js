@@ -131,16 +131,8 @@ async function selectNode(nodeId) {
   return response;
 }
 
-async function importNode(uri) {
-  const response = await client.call("import_node", { uri });
-  if (response && response.success === true) {
-    await refreshFromCore();
-  }
-  return response;
-}
-
-async function importNodes(uris) {
-  const response = await client.call("import_nodes", { uris });
+async function importSubscription(text) {
+  const response = await client.call("import_subscription", { text });
   if (response && response.success === true) {
     await refreshFromCore();
   }
@@ -212,8 +204,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     test: () => testBrowser(),
     testNodes: () => testNodes(message.nodeIds),
     selectNode: () => selectNode(message.nodeId),
-    importNode: () => importNode(message.uri),
-    importNodes: () => importNodes(message.uris),
+    importSubscription: () => importSubscription(message.text),
     setMode: () => setMode(message.mode),
     deleteNode: () => deleteNode(message.nodeId),
     deleteAllNodes: () => deleteAllNodes(),

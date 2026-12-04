@@ -25,6 +25,12 @@ from agent.protocols import parse_node_uri
 from agent.protocols.base import build_node_from_fields
 from agent.security import protect, unprotect
 from agent.storage import Storage
+from agent.subscription import (
+    MAX_SUBSCRIPTION_BYTES,
+    fetch_subscription,
+    is_subscription_url,
+    parse_subscription,
+)
 from agent.xray_manager import XrayManager
 
 logger = get_logger(__name__)
@@ -47,6 +53,7 @@ ACTIONS = frozenset(
         "delete_nodes",
         "import_node",
         "import_nodes",
+        "import_subscription",
         "delete_all_nodes",
         "set_mode",
         "set_shared_node",
@@ -100,6 +107,7 @@ class CoreService:
             "delete_nodes": self._delete_nodes,
             "import_node": self._import_node,
             "import_nodes": self._import_nodes,
+            "import_subscription": self._import_subscription,
             "delete_all_nodes": self._delete_all_nodes,
             "set_mode": self._set_mode,
             "set_shared_node": self._set_shared_node,
@@ -321,21 +329,49 @@ class CoreService:
         if len(uris) > _MAX_IMPORT_BATCH:
             raise PerWindowError(ErrorCode.INVALID_REQUEST, f"too many uris: {len(uris)}")
 
-        existing = {self._node_identity(node) for node in self.storage.list_nodes()}
-        seen: set[tuple[str, str, int, str]] = set()
         to_add: list[Node] = []
-        skipped = 0
         failed = 0
         for uri in uris:
             text = str(uri or "").strip()
             if not text:
                 continue
             try:
-                node = parse_node_uri(text)
+                to_add.append(parse_node_uri(text))
             except PerWindowError as exc:
                 logger.info("batch import skipped invalid uri: %s", exc.message)
                 failed += 1
-                continue
+        return self._commit_import(to_add, failed, source="uris")
+
+    def _import_subscription(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Import pasted subscription content, or download a subscription URL.
+
+        The format (Clash YAML / URI lines / base64) is detected by
+        :func:`agent.subscription.parse_subscription`; a single http(s) URL is
+        fetched first.
+        """
+        text = str(payload.get("text") or "").strip()
+        if not text:
+            raise PerWindowError(ErrorCode.INVALID_REQUEST, "missing text")
+        if len(text.encode("utf-8")) > MAX_SUBSCRIPTION_BYTES:
+            raise PerWindowError(
+                ErrorCode.INVALID_REQUEST,
+                f"subscription too large: over {MAX_SUBSCRIPTION_BYTES} bytes",
+            )
+        downloaded = is_subscription_url(text)
+        if downloaded:
+            text = fetch_subscription(text)
+        nodes, failed, source = parse_subscription(text)
+        return self._commit_import(nodes, failed, source="url" if downloaded else source)
+
+    def _commit_import(
+        self, nodes: list[Node], failed: int, *, source: str
+    ) -> dict[str, Any]:
+        """Dedupe, store, sync the config once, and roll back on failure."""
+        existing = {self._node_identity(node) for node in self.storage.list_nodes()}
+        seen: set[tuple[str, str, int, str]] = set()
+        to_add: list[Node] = []
+        skipped = 0
+        for node in nodes:
             key = self._node_identity(node)
             if key in existing or key in seen:
                 skipped += 1
@@ -347,7 +383,7 @@ class CoreService:
             logger.info(
                 "batch import: no new nodes (skipped=%d failed=%d)", skipped, failed
             )
-            return {"added": 0, "skipped": skipped, "failed": failed}
+            return {"added": 0, "skipped": skipped, "failed": failed, "source": source}
 
         for node in to_add:
             self.storage.add_node(node)
@@ -362,9 +398,13 @@ class CoreService:
                 logger.error("rollback sync failed after batch import", exc_info=True)
             raise
         logger.info(
-            "batch import: added=%d skipped=%d failed=%d", len(to_add), skipped, failed
+            "batch import: added=%d skipped=%d failed=%d source=%s",
+            len(to_add),
+            skipped,
+            failed,
+            source,
         )
-        return {"added": len(to_add), "skipped": skipped, "failed": failed}
+        return {"added": len(to_add), "skipped": skipped, "failed": failed, "source": source}
 
     def _store_node(self, node: Node) -> dict[str, Any]:
         self.storage.add_node(node)

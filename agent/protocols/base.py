@@ -152,6 +152,7 @@ def build_node_from_fields(fields: dict[str, Any], node_id: str) -> Node:
         "serviceName": str(fields.get("serviceName") or ""),
         "sid": str(fields.get("sid") or ""),
         "spx": str(fields.get("spx") or ""),
+        "pbk": str(fields.get("pbk") or ""),
     }
     stream = build_stream_settings(
         str(fields.get("network") or "tcp"),

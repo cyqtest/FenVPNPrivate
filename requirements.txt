@@ -1,2 +1,4 @@
 # Runtime dependencies for PerWindow.
-# Stage 1 (protocols / storage / security) uses the Python standard library only.
+# Protocols / storage / security use the Python standard library only;
+# PyYAML is required for Clash/Mihomo YAML subscription parsing.
+PyYAML>=6.0

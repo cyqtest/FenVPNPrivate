@@ -350,24 +350,25 @@ els.deleteFailed.addEventListener("click", async () => {
 });
 
 async function importNode() {
-  const uris = extractUris(els.importUri.value);
-  if (!uris.length) {
-    showError("未识别到节点：请粘贴 vless://、vmess:// 链接或 Base64 订阅内容");
+  const text = els.importUri.value.trim();
+  if (!text) {
+    showError("请先粘贴节点链接、订阅内容或订阅 URL");
     return;
   }
-  setBusy(true, uris.length > 1 ? `导入 ${uris.length} 条中…` : "导入中…");
-  const response = await send("importNodes", { uris });
+  setBusy(true, "导入中…");
+  const response = await send("importSubscription", { text });
   setBusy(false);
   if (!response.success) {
-    showError(response.message || "导入失败，请检查内容格式");
+    showError(importErrorMessage(response));
     return;
   }
-  const { added, skipped, failed } = response.data;
+  const { added, skipped, failed, source } = response.data;
   els.importUri.value = "";
+  const prefix = source === "url" ? "已从订阅下载" : "已导入";
   if (!added && !failed) {
     showBar(`没有新节点：${skipped} 个重复已跳过`, true);
   } else {
-    const parts = [`已导入 ${added} 个节点`];
+    const parts = [`${prefix} ${added} 个节点`];
     if (skipped) parts.push(`跳过重复 ${skipped} 个`);
     if (failed) parts.push(`失败 ${failed} 个`);
     showBar(parts.join("，"), true);
@@ -375,22 +376,14 @@ async function importNode() {
   await refresh();
 }
 
-// Accept a single link, multiple lines, or a whole base64 subscription blob.
-function extractUris(text) {
-  let content = (text || "").trim();
-  if (!content) return [];
-  if (!content.includes("://")) {
-    try {
-      const binary = atob(content.replace(/\s+/g, ""));
-      content = new TextDecoder().decode(Uint8Array.from(binary, (ch) => ch.charCodeAt(0)));
-    } catch (_err) {
-      return [];
-    }
+function importErrorMessage(response) {
+  if (response.code === "SERVICE_UNAVAILABLE") {
+    return `订阅下载失败：${response.message || "请检查链接或网络"}`;
   }
-  return content
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => /^(vless|vmess):\/\//i.test(line));
+  if (response.code === "NODE_INVALID") {
+    return "未识别到节点：支持 vless/vmess 链接、Base64、Clash/Mihomo YAML 或订阅 URL";
+  }
+  return response.message || "导入失败，请检查内容格式";
 }
 
 els.importBtn.addEventListener("click", importNode);

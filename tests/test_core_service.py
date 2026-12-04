@@ -30,6 +30,31 @@ VLESS_JP = (
     "?encryption=none&security=tls&type=tcp#JP"
 )
 
+CLASH_SUB = """\
+proxies:
+  - name: "A"
+    type: vless
+    server: 203.0.113.10
+    port: 443
+    uuid: 11111111-1111-1111-1111-111111111111
+    network: ws
+    tls: true
+    skip-cert-verify: true
+    servername: example.com
+    ws-opts:
+      path: /p
+      headers:
+        Host: example.com
+  - name: "B"
+    type: vless
+    server: 203.0.113.20
+    port: 443
+    uuid: 22222222-2222-2222-2222-222222222222
+    network: tcp
+    tls: true
+    servername: two.example.com
+"""
+
 
 class _Target204(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
@@ -71,6 +96,28 @@ def service(tmp_path, target_port):
     )
     yield svc
     svc.close()
+
+
+class _SubHandler(BaseHTTPRequestHandler):
+    body = b""
+
+    def do_GET(self) -> None:  # noqa: N802
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(self.body)))
+        self.end_headers()
+        self.wfile.write(self.body)
+
+    def log_message(self, *args: object) -> None:
+        pass
+
+
+@pytest.fixture
+def sub_port():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _SubHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield server.server_address[1]
+    server.shutdown()
+    server.server_close()
 
 
 def test_token_persists_across_instances(tmp_path) -> None:
@@ -232,7 +279,7 @@ def test_import_nodes_batch(service) -> None:
         "import_nodes", {"uris": [VLESS_US, VLESS_JP, "not-a-uri", VLESS_US, ""]}
     )
     assert envelope["success"] is True, envelope
-    assert envelope["data"] == {"added": 2, "skipped": 1, "failed": 1}
+    assert envelope["data"] == {"added": 2, "skipped": 1, "failed": 1, "source": "uris"}
 
     state = service.handle("get_state", {})["data"]
     assert {node["name"] for node in state["nodes"]} == {"US", "JP"}
@@ -242,7 +289,7 @@ def test_import_nodes_skips_already_stored(service) -> None:
     service.handle("import_node", {"uri": VLESS_US})
     envelope = service.handle("import_nodes", {"uris": [VLESS_US, VLESS_JP]})
     assert envelope["success"] is True
-    assert envelope["data"] == {"added": 1, "skipped": 1, "failed": 0}
+    assert envelope["data"] == {"added": 1, "skipped": 1, "failed": 0, "source": "uris"}
     assert len(service.handle("get_state", {})["data"]["nodes"]) == 2
 
 
@@ -251,6 +298,55 @@ def test_import_nodes_requires_uri_list(service) -> None:
     assert envelope["success"] is False
     assert envelope["code"] == ErrorCode.INVALID_REQUEST
     assert service.handle("import_nodes", {})["code"] == ErrorCode.INVALID_REQUEST
+
+
+def test_import_subscription_clash(service) -> None:
+    envelope = service.handle("import_subscription", {"text": CLASH_SUB})
+    assert envelope["success"] is True, envelope
+    assert envelope["data"] == {"added": 2, "skipped": 0, "failed": 0, "source": "clash"}
+
+    state = service.handle("get_state", {})["data"]
+    assert {node["name"] for node in state["nodes"]} == {"A", "B"}
+    stored = {node.name: node for node in service.storage.list_nodes()}
+    stream = stored["A"].outbound["streamSettings"]
+    assert stream["security"] == "tls"
+    assert "allowInsecure" not in stream["tlsSettings"]
+    assert stream["wsSettings"] == {"path": "/p", "host": "example.com"}
+
+
+def test_import_subscription_dedupes_on_reimport(service) -> None:
+    service.handle("import_subscription", {"text": CLASH_SUB})
+    again = service.handle("import_subscription", {"text": CLASH_SUB})
+    assert again["success"] is True
+    assert again["data"] == {"added": 0, "skipped": 2, "failed": 0, "source": "clash"}
+    assert len(service.handle("get_state", {})["data"]["nodes"]) == 2
+
+
+def test_import_subscription_from_url(service, sub_port) -> None:
+    _SubHandler.body = CLASH_SUB.encode()
+    envelope = service.handle(
+        "import_subscription", {"text": f"http://127.0.0.1:{sub_port}/sub"}
+    )
+    assert envelope["success"] is True, envelope
+    assert envelope["data"]["added"] == 2
+    assert envelope["data"]["source"] == "url"
+    assert len(service.handle("get_state", {})["data"]["nodes"]) == 2
+
+
+def test_import_subscription_validates_payload(service) -> None:
+    assert service.handle("import_subscription", {})["code"] == ErrorCode.INVALID_REQUEST
+    assert (
+        service.handle("import_subscription", {"text": "   "})["code"]
+        == ErrorCode.INVALID_REQUEST
+    )
+    assert (
+        service.handle("import_subscription", {"text": "x" * 600_000})["code"]
+        == ErrorCode.INVALID_REQUEST
+    )
+    assert (
+        service.handle("import_subscription", {"text": "not a subscription"})["code"]
+        == ErrorCode.NODE_INVALID
+    )
 
 
 def test_test_nodes_probes_through_temp_instance(service) -> None:
