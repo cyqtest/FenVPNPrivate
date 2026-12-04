@@ -172,6 +172,10 @@ async function deleteAllNodes() {
   return client.call("delete_all_nodes", {});
 }
 
+async function deleteNodes(ids) {
+  return client.call("delete_nodes", { ids });
+}
+
 async function setRouteMode(routeMode) {
   const response = await client.call("set_route_mode", { route_mode: routeMode });
   if (response && response.success === true) {
@@ -213,6 +217,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     setMode: () => setMode(message.mode),
     deleteNode: () => deleteNode(message.nodeId),
     deleteAllNodes: () => deleteAllNodes(),
+    deleteNodes: () => deleteNodes(message.ids),
     setRouteMode: () => setRouteMode(message.routeMode),
   };
   const handler = handlers[message && message.type];

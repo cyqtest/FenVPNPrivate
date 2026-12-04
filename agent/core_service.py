@@ -44,6 +44,7 @@ ACTIONS = frozenset(
         "add_node",
         "update_node",
         "delete_node",
+        "delete_nodes",
         "import_node",
         "import_nodes",
         "delete_all_nodes",
@@ -96,6 +97,7 @@ class CoreService:
             "add_node": self._add_node,
             "update_node": self._update_node,
             "delete_node": self._delete_node,
+            "delete_nodes": self._delete_nodes,
             "import_node": self._import_node,
             "import_nodes": self._import_nodes,
             "delete_all_nodes": self._delete_all_nodes,
@@ -407,6 +409,40 @@ class CoreService:
         self.storage.delete_node(node_id)
         self._sync_xray()
         return {"id": node_id, "deleted": True}
+
+    def _delete_nodes(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Delete many nodes in one pass; Xray is re-synced at most once.
+
+        Nodes still in use (the shared node or assigned to a browser) are
+        skipped, never disconnected behind the user's back.
+        """
+        ids = payload.get("ids")
+        if not isinstance(ids, list):
+            raise PerWindowError(ErrorCode.INVALID_REQUEST, "ids must be a list")
+        wanted = {str(item).strip() for item in ids if str(item).strip()}
+        if not wanted:
+            raise PerWindowError(ErrorCode.INVALID_REQUEST, "ids must not be empty")
+
+        settings = self.storage.get_settings()
+        in_use = {settings["shared_node_id"]} if settings["shared_node_id"] else set()
+        for profile in self.storage.list_browser_profiles():
+            if profile.get("node_id"):
+                in_use.add(profile["node_id"])
+
+        deleted: list[str] = []
+        skipped: list[dict[str, str]] = []
+        for node_id in sorted(wanted):
+            if node_id in in_use:
+                skipped.append({"id": node_id, "reason": "in_use"})
+            elif self.storage.get_node(node_id) is None:
+                skipped.append({"id": node_id, "reason": "missing"})
+            else:
+                self.storage.delete_node(node_id)
+                deleted.append(node_id)
+        if deleted:
+            self._sync_xray()
+            logger.info("deleted nodes in batch: %d (skipped %d)", len(deleted), len(skipped))
+        return {"deleted": deleted, "skipped": skipped}
 
     def _delete_all_nodes(self, _payload: dict[str, Any]) -> dict[str, Any]:
         """Wipe every node; release all assignments so in-use nodes are free.

@@ -274,6 +274,47 @@ def test_test_nodes_requires_nodes(service) -> None:
     assert envelope["code"] == ErrorCode.NODE_NOT_FOUND
 
 
+def test_delete_nodes_skips_in_use_and_missing(service) -> None:
+    free = service.handle("import_node", {"uri": VLESS_US})["data"]
+    used = service.handle("import_node", {"uri": VLESS_JP})["data"]
+    service.handle("set_shared_node", {"node_id": used["id"]})
+
+    envelope = service.handle(
+        "delete_nodes", {"ids": [free["id"], used["id"], "no-such-node"]}
+    )
+    assert envelope["success"] is True, envelope
+    assert envelope["data"]["deleted"] == [free["id"]]
+    assert {"id": used["id"], "reason": "in_use"} in envelope["data"]["skipped"]
+    assert {"id": "no-such-node", "reason": "missing"} in envelope["data"]["skipped"]
+
+    state = service.handle("get_state", {})["data"]
+    remaining = {node["id"] for node in state["nodes"]}
+    assert used["id"] in remaining
+    assert free["id"] not in remaining
+
+
+def test_delete_nodes_never_touches_browser_assignment(service) -> None:
+    node = service.handle("import_node", {"uri": VLESS_US})["data"]
+    service.handle("set_shared_node", {"node_id": node["id"]})
+    assert service.handle("connect_browser", {"browser": "chrome"})["success"] is True
+
+    envelope = service.handle("delete_nodes", {"ids": [node["id"]]})
+    assert envelope["success"] is True
+    assert envelope["data"]["deleted"] == []
+    assert envelope["data"]["skipped"] == [{"id": node["id"], "reason": "in_use"}]
+
+    state = service.handle("get_state", {})["data"]
+    assert state["browsers"]["chrome"]["enabled"] is True
+    assert node["id"] in {item["id"] for item in state["nodes"]}
+
+
+def test_delete_nodes_validates_payload(service) -> None:
+    assert service.handle("delete_nodes", {})["code"] == ErrorCode.INVALID_REQUEST
+    assert service.handle("delete_nodes", {"ids": "not-a-list"})["code"] == ErrorCode.INVALID_REQUEST
+    assert service.handle("delete_nodes", {"ids": []})["code"] == ErrorCode.INVALID_REQUEST
+    assert service.handle("delete_nodes", {"ids": ["", "  "]})["code"] == ErrorCode.INVALID_REQUEST
+
+
 def test_delete_all_nodes_releases_assignments(service) -> None:
     node = service.handle("import_node", {"uri": VLESS_US})["data"]
     service.handle("set_shared_node", {"node_id": node["id"]})

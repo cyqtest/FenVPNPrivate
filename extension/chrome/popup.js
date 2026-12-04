@@ -24,6 +24,7 @@ const els = {
   nodesEmpty: document.getElementById("nodes-empty"),
   nodeCount: document.getElementById("node-count"),
   speedtest: document.getElementById("speedtest"),
+  deleteFailed: document.getElementById("delete-failed"),
   clearNodes: document.getElementById("clear-nodes"),
   importUri: document.getElementById("import-uri"),
   importBtn: document.getElementById("import-btn"),
@@ -172,6 +173,12 @@ function render(state) {
   els.nodeCount.textContent = nodes.length ? `${nodes.length} 个` : "";
   els.speedtest.hidden = nodes.length === 0;
   els.clearNodes.hidden = nodes.length === 0;
+  // "delete failed" only exists after a speed test produced timeouts.
+  const failedCount = nodes.filter(
+    (node) => speedResults[node.id] && speedResults[node.id].ok === false
+  ).length;
+  els.deleteFailed.hidden = failedCount === 0;
+  els.deleteFailed.textContent = `删除无效 (${failedCount})`;
   els.nodesEmpty.hidden = nodes.length > 0;
   latestNodes = nodes.map((node) => node.id);
 }
@@ -315,6 +322,30 @@ els.clearNodes.addEventListener("click", async () => {
   speedResults = {};
   chrome.storage.local.set({ speedResults });
   showBar(`已删除 ${response.data.deleted} 个节点`, true);
+  await refresh();
+});
+
+els.deleteFailed.addEventListener("click", async () => {
+  if (busy || !latestNodes.length) return;
+  const ids = latestNodes.filter((id) => speedResults[id] && speedResults[id].ok === false);
+  if (!ids.length) return;
+  if (!window.confirm(`确定删除 ${ids.length} 个测速超时的节点？此操作不可恢复。`)) return;
+  setBusy(true, "删除中…");
+  const response = await send("deleteNodes", { ids });
+  setBusy(false);
+  if (!response.success) {
+    showError(response.message || "删除失败");
+    return;
+  }
+  const deleted = response.data.deleted || [];
+  const skippedCount = (response.data.skipped || []).filter(
+    (item) => item.reason === "in_use"
+  ).length;
+  for (const id of deleted) delete speedResults[id];
+  chrome.storage.local.set({ speedResults });
+  const parts = [`已删除 ${deleted.length} 个`];
+  if (skippedCount) parts.push(`跳过 ${skippedCount} 个正在使用`);
+  showBar(parts.join("，"), true);
   await refresh();
 });
 
