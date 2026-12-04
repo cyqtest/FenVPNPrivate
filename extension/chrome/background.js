@@ -139,14 +139,6 @@ async function importSubscription(text) {
   return response;
 }
 
-async function setMode(mode) {
-  const response = await client.call("set_mode", { mode });
-  if (response && response.success === true) {
-    await refreshFromCore();
-  }
-  return response;
-}
-
 async function deleteNode(nodeId) {
   const response = await client.call("delete_node", { id: nodeId });
   if (response && response.success === true) {
@@ -205,7 +197,6 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     testNodes: () => testNodes(message.nodeIds),
     selectNode: () => selectNode(message.nodeId),
     importSubscription: () => importSubscription(message.text),
-    setMode: () => setMode(message.mode),
     deleteNode: () => deleteNode(message.nodeId),
     deleteAllNodes: () => deleteAllNodes(),
     deleteNodes: () => deleteNodes(message.ids),

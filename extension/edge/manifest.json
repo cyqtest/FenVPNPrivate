@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "分窗代理 · PerWindow",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "只接管浏览器的本地分流：Chrome/Edge 各自独立出口，系统代理零改动（Edge 版）",
   "permissions": [
     "proxy",

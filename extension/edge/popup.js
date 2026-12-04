@@ -18,8 +18,6 @@ const els = {
   port: document.getElementById("port"),
   latency: document.getElementById("latency"),
   test: document.getElementById("test"),
-  modeShared: document.getElementById("mode-shared"),
-  modeIndependent: document.getElementById("mode-independent"),
   nodeList: document.getElementById("node-list"),
   nodesEmpty: document.getElementById("nodes-empty"),
   nodeCount: document.getElementById("node-count"),
@@ -127,8 +125,6 @@ function render(state) {
   els.node.textContent = effective ? effective.name : "未选择节点";
 
   // segmented controls
-  els.modeShared.classList.toggle("active", settings.mode === "shared");
-  els.modeIndependent.classList.toggle("active", settings.mode !== "shared");
   els.routeSmart.classList.toggle("active", settings.route_mode === "smart");
   els.routeGlobal.classList.toggle("active", settings.route_mode !== "smart");
 
@@ -224,14 +220,6 @@ els.switch.addEventListener("keydown", (event) => {
     event.preventDefault();
     els.switch.click();
   }
-});
-
-els.modeShared.addEventListener("click", () => {
-  withBusy(null, () => send("setMode", { mode: "shared" }));
-});
-
-els.modeIndependent.addEventListener("click", () => {
-  withBusy(null, () => send("setMode", { mode: "independent" }));
 });
 
 els.routeSmart.addEventListener("click", () => {
