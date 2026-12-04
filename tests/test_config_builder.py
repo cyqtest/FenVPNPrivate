@@ -134,3 +134,26 @@ def test_ports_override_and_validation() -> None:
     with pytest.raises(PerWindowError) as exc:
         build_config([], {}, ports={"chrome": 20000, "edge": 20000})
     assert exc.value.code is ErrorCode.INVALID_REQUEST
+
+
+def test_browsers_scope_limits_inbounds() -> None:
+    config = build_config([], {}, browsers=("chrome",), ports={"chrome": 20000})
+    assert [(i["tag"], i["port"]) for i in config["inbounds"]] == [("chrome-in", 20000)]
+
+
+def test_browsers_scope_rejects_unknown_browser() -> None:
+    with pytest.raises(PerWindowError) as exc:
+        build_config([], {}, browsers=("safari",))
+    assert exc.value.code is ErrorCode.INVALID_REQUEST
+
+
+def test_browsers_scope_rejects_ports_outside_scope() -> None:
+    with pytest.raises(PerWindowError) as exc:
+        build_config([], {}, browsers=("chrome",), ports={"edge": 20001})
+    assert exc.value.code is ErrorCode.INVALID_REQUEST
+
+
+def test_browsers_scope_rejects_out_of_scope_assignment() -> None:
+    with pytest.raises(PerWindowError) as exc:
+        build_config(_nodes(), {"edge": "n1"}, browsers=("chrome",))
+    assert exc.value.code is ErrorCode.INVALID_REQUEST

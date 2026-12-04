@@ -1,5 +1,6 @@
 """Core Service integration tests (real Xray, offline-safe targets)."""
 
+import json
 import socket
 import sys
 import threading
@@ -431,3 +432,49 @@ def test_delete_all_nodes_releases_assignments(service) -> None:
     # Nothing left: deleting again reports zero, not an error.
     again = service.handle("delete_all_nodes", {})
     assert again["data"]["deleted"] == 0
+
+
+# -- multi-instance scope (one service instance = one browser) ------------------
+
+
+@pytest.fixture
+def scoped_service(tmp_path, target_port):
+    svc = CoreService(
+        data_dir=tmp_path / "scoped-data",
+        xray_path=XRAY,
+        runtime_dir=tmp_path / "scoped-runtime",
+        inbound_ports={"chrome": _free_port()},
+        browsers=("chrome",),
+        test_target=("127.0.0.1", target_port, "/"),
+    )
+    yield svc
+    svc.close()
+
+
+def test_instance_scope_limits_state_and_ports(scoped_service) -> None:
+    state = scoped_service.handle("get_state", {})["data"]
+    assert set(state["browsers"]) == {"chrome"}
+    port = scoped_service.inbound_ports["chrome"]
+    assert state["browsers"]["chrome"]["local_port"] == port
+
+
+def test_instance_scope_rejects_out_of_scope_browser(scoped_service) -> None:
+    envelope = scoped_service.handle("connect_browser", {"browser": "edge"})
+    assert envelope["success"] is False
+    assert envelope["code"] == ErrorCode.INVALID_REQUEST
+    assert "not served by this instance" in envelope["message"]
+
+
+def test_instance_scope_config_has_single_inbound(scoped_service) -> None:
+    node = scoped_service.handle("import_node", {"uri": VLESS_US})["data"]
+    scoped_service.handle("set_mode", {"mode": "independent"})
+    scoped_service.handle("set_browser_node", {"browser": "chrome", "node_id": node["id"]})
+    result = scoped_service.handle("connect_browser", {"browser": "chrome"})
+    assert result["success"] is True, result
+
+    config = json.loads(
+        (scoped_service.runtime_dir / "config.json").read_text(encoding="utf-8")
+    )
+    assert [(i["tag"], i["port"]) for i in config["inbounds"]] == [
+        ("chrome-in", scoped_service.inbound_ports["chrome"])
+    ]

@@ -4,17 +4,19 @@ cd /d "%~dp0"
 echo [PerWindow] registering native messaging hosts (current user, no admin) ...
 ".\CoreService.exe" --register-hosts
 if errorlevel 1 (
-  echo [PerWindow] registration FAILED. Check the log: %LOCALAPPDATA%\PerWindow\logs
+  echo [PerWindow] registration FAILED. Check the log: perwindow-data\chrome\logs
   pause
   exit /b 1
 )
-echo [PerWindow] registered entries:
-reg query "HKCU\Software\Google\Chrome\NativeMessagingHosts\com.perwindow.chrome" 2>nul
-reg query "HKCU\Software\Microsoft\Edge\NativeMessagingHosts\com.perwindow.edge" 2>nul
 echo.
-echo [PerWindow] starting core service ...
-start "" "%~dp0CoreService.exe"
-echo [PerWindow] done. Next: load the unpacked extensions
-echo   chrome://extensions  -  select the extension\chrome folder
-echo   edge://extensions    -  select the extension\edge  folder
+echo [PerWindow] registered host names:
+reg query "HKCU\Software\Google\Chrome\NativeMessagingHosts" 2>nul | findstr /i "perwindow"
+reg query "HKCU\Software\Microsoft\Edge\NativeMessagingHosts" 2>nul | findstr /i "perwindow"
+echo.
+echo [PerWindow] done. Each service starts automatically when its extension connects.
+echo   Load the matching extension for every browser you use:
+echo     system Chrome  -^> extension\chrome
+echo     ChromeGo       -^> extension\chrome-b
+echo     Edge           -^> extension\edge
+echo   Each browser imports its own subscription; data stays separate per browser.
 pause

@@ -12,6 +12,7 @@ import os
 import signal
 import socket
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -225,7 +226,11 @@ class XrayManager:
     def cleanup_orphan_process(self) -> int:
         """Kill leftover Xray processes started from OUR xray path only.
 
-        Never touches processes from other directories (e.g. v2rayN).
+        Never touches processes from other directories (e.g. v2rayN). Xray
+        processes whose parent is still a live core service belong to another
+        instance of THIS app (multi-instance builds share one xray.exe path),
+        so they are skipped — only true orphans (parent gone or parent is not
+        a core service image) get killed.
         Returns the number of killed orphans.
         """
         own_pid = self._process.pid if self._process is not None else None
@@ -237,6 +242,9 @@ class XrayManager:
                 continue
             if own_pid is not None and info.pid == own_pid:
                 continue
+            if self._parent_is_our_service(info):
+                logger.debug("skipping live instance's xray pid=%s", info.pid)
+                continue
             image = process_utils.get_process_image(info.pid)
             if not image or os.path.normcase(str(Path(image).resolve())) != target:
                 continue
@@ -244,6 +252,22 @@ class XrayManager:
                 killed += 1
                 logger.warning("terminated orphan xray pid=%s", info.pid)
         return killed
+
+    @staticmethod
+    def _parent_is_our_service(info: Any) -> bool:
+        """True when info's parent looks like a live core service of this app.
+
+        The check is image-name based (frozen: CoreService.exe, dev: the
+        interpreter) so an unrelated process that merely reused the parent
+        PID still counts as "orphaned".
+        """
+        if not info.parent_pid:
+            return False
+        parent_image = process_utils.get_process_image(info.parent_pid)
+        if not parent_image:
+            return False
+        own_name = Path(sys.executable).name
+        return os.path.normcase(Path(parent_image).name) == os.path.normcase(own_name)
 
     # -- internals ---------------------------------------------------------
     def _wait_ready(self) -> bool:

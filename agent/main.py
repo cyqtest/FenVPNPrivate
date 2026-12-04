@@ -25,7 +25,8 @@ _EXIT_REGISTER_FAILED = 4
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="PerWindow Core Service")
-    parser.add_argument("--port", type=int, default=paths.SERVICE_PORT)
+    parser.add_argument("--port", type=int, default=None)
+    parser.add_argument("--instance", default=paths.DEFAULT_INSTANCE, choices=tuple(paths.INSTANCES))
     parser.add_argument("--data-dir", type=Path, default=None)
     parser.add_argument("--runtime-dir", type=Path, default=None)
     parser.add_argument("--xray", type=Path, default=None)
@@ -49,18 +50,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    configure_logging(paths.logs_dir())
+    instance = paths.get_instance(args.instance)
+    configure_logging(paths.logs_dir(instance.id))
 
     if args.unregister_hosts:
-        native_registry.unregister()
+        native_registry.unregister_all()
         logger.info("native hosts unregistered via CLI, exiting")
         return _EXIT_OK
-    # Registration always advertises the canonical port: a service started on
+    # Registration always advertises the canonical ports: a service started on
     # a custom port (tests, experiments) must never repoint the wrappers that
     # browser-launched hosts rely on.
     if args.register_hosts:
         try:
-            native_registry.register()
+            native_registry.register_all()
         except PerWindowError as exc:
             logger.error("native host registration failed: %s", exc, exc_info=True)
             return _EXIT_REGISTER_FAILED
@@ -68,14 +70,16 @@ def main(argv: list[str] | None = None) -> int:
         return _EXIT_OK
     if not args.no_register_hosts and paths.is_frozen():
         try:
-            native_registry.register()
+            native_registry.register_all()
         except PerWindowError as exc:
             logger.warning("native host auto-registration skipped: %s", exc)
 
     service = CoreService(
-        data_dir=args.data_dir or paths.data_dir(),
+        data_dir=args.data_dir or paths.data_dir(instance.id),
         xray_path=args.xray or paths.xray_path(),
-        runtime_dir=args.runtime_dir or paths.runtime_dir(),
+        runtime_dir=args.runtime_dir or paths.runtime_dir(instance.id),
+        browsers=(instance.browser,),
+        inbound_ports={instance.browser: instance.socks_port},
     )
     killed = service.manager.cleanup_orphan_process()
     if killed:
@@ -83,18 +87,23 @@ def main(argv: list[str] | None = None) -> int:
     service.restore()
 
     try:
-        server = make_server(service, port=args.port)
+        server = make_server(service, port=args.port or instance.service_port)
     except OSError as exc:
         logger.error(
             "cannot bind 127.0.0.1:%s (%s); another core service instance is "
             "probably already running",
-            args.port,
+            args.port or instance.service_port,
             exc,
         )
         service.close()
         return _EXIT_BIND_FAILED
 
-    logger.info("core service listening on 127.0.0.1:%s", args.port)
+    logger.info(
+        "core service listening on 127.0.0.1:%s (instance=%s browser=%s)",
+        args.port or instance.service_port,
+        instance.id,
+        instance.browser,
+    )
     try:
         server.serve_forever()
     except KeyboardInterrupt:

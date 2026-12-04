@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Sequence
 
 from agent.errors import ErrorCode, PerWindowError
 from agent.models import Node
@@ -17,16 +17,16 @@ BROWSER_INBOUNDS: dict[str, tuple[str, int]] = {
 }
 
 
-def _inbounds(port_map: dict[str, int]) -> list[dict[str, Any]]:
+def _inbounds(port_map: dict[str, int], scope: Sequence[str]) -> list[dict[str, Any]]:
     return [
         {
-            "tag": tag,
+            "tag": BROWSER_INBOUNDS[browser][0],
             "listen": "127.0.0.1",
             "port": port_map[browser],
             "protocol": "socks",
             "settings": {"auth": "noauth", "udp": True},
         }
-        for browser, (tag, _default_port) in BROWSER_INBOUNDS.items()
+        for browser in scope
     ]
 
 
@@ -40,7 +40,10 @@ def _base_outbounds() -> list[dict[str, Any]]:
 
 
 def _routing_rules(
-    assignments: dict[str, str], nodes: list[Node], route_mode: str
+    assignments: dict[str, str],
+    nodes: list[Node],
+    route_mode: str,
+    scope: Sequence[str],
 ) -> list[dict[str, Any]]:
     rules: list[dict[str, Any]] = [
         {"type": "field", "ip": ["geoip:private"], "outboundTag": "direct"}
@@ -53,6 +56,11 @@ def _routing_rules(
     for browser_id, node_id in assignments.items():
         if browser_id not in BROWSER_INBOUNDS:
             raise PerWindowError(ErrorCode.INVALID_REQUEST, f"unsupported browser: {browser_id}")
+        if browser_id not in scope:
+            raise PerWindowError(
+                ErrorCode.INVALID_REQUEST,
+                f"browser outside this config's scope: {browser_id}",
+            )
         node = by_id.get(node_id)
         if node is None:
             raise PerWindowError(
@@ -71,23 +79,34 @@ def build_config(
     *,
     route_mode: str = "global",
     ports: dict[str, int] | None = None,
+    browsers: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Build a full Xray config for the given nodes and browser assignments.
 
     ``assignments`` maps browser id ("chrome"/"edge"/"firefox") to node id.
     ``ports`` optionally overrides the per-browser local SOCKS ports (used by
-    tests to avoid colliding with real listeners). Pure function: raises
+    tests to avoid colliding with real listeners). ``browsers`` limits the
+    config to a subset of inbounds (multi-instance: one instance = one
+    browser); ``None`` keeps every inbound. Pure function: raises
     :class:`PerWindowError` on invalid input, otherwise the returned dict is
     JSON-serializable and accepted by ``xray run -test``.
     """
     if route_mode not in ROUTE_MODES:
         raise PerWindowError(ErrorCode.INVALID_REQUEST, f"unsupported route mode: {route_mode}")
 
+    scope = tuple(browsers) if browsers else tuple(BROWSER_INBOUNDS)
+    unknown_scope = set(scope) - set(BROWSER_INBOUNDS)
+    if unknown_scope:
+        raise PerWindowError(
+            ErrorCode.INVALID_REQUEST, f"unsupported browsers in scope: {sorted(unknown_scope)}"
+        )
+
     resolved_ports = {
-        browser: default_port for browser, (_tag, default_port) in BROWSER_INBOUNDS.items()
+        browser: BROWSER_INBOUNDS[browser][1]
+        for browser in scope
     }
     if ports:
-        unknown = set(ports) - set(BROWSER_INBOUNDS)
+        unknown = set(ports) - set(scope)
         if unknown:
             raise PerWindowError(ErrorCode.INVALID_REQUEST, f"unknown browsers: {sorted(unknown)}")
         resolved_ports.update(ports)
@@ -98,11 +117,11 @@ def build_config(
             raise PerWindowError(ErrorCode.INVALID_REQUEST, f"invalid inbound port: {port}")
 
     return {
-        "inbounds": _inbounds(resolved_ports),
+        "inbounds": _inbounds(resolved_ports, scope),
         "outbounds": [*_base_outbounds(), *(node.outbound for node in nodes)],
         "routing": {
             "domainStrategy": "IPIfNonMatch",
-            "rules": _routing_rules(assignments, nodes, route_mode),
+            "rules": _routing_rules(assignments, nodes, route_mode, scope),
         },
     }
 

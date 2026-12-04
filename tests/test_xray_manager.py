@@ -1,7 +1,10 @@
 """Integration tests against the REAL bundled Xray Core (no mocks)."""
 
+import json
 import socket
+import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -193,3 +196,72 @@ def test_restart_changes_pid(tmp_path: Path) -> None:
 def test_cleanup_orphan_finds_nothing(tmp_path: Path) -> None:
     manager = XrayManager(XRAY, tmp_path / "config.json")
     assert manager.cleanup_orphan_process() == 0
+
+
+def test_cleanup_skips_another_live_instance(tmp_path: Path) -> None:
+    """Shared xray.exe path: another live instance's xray is NOT an orphan.
+
+    Multi-instance builds run several core services from one folder, so every
+    instance sees the same xray.exe image path. Cleanup must only kill xray
+    processes whose launcher (parent) is gone.
+    """
+    port = _free_port()
+    owner = XrayManager(
+        XRAY, tmp_path / "a" / "config.json", verify_ports=(port,), start_timeout=15.0
+    )
+    assert owner.apply_config(_socks_config(port)) is True
+    pid = owner.start()
+    try:
+        other = XrayManager(XRAY, tmp_path / "b" / "config.json")
+        assert other.cleanup_orphan_process() == 0
+        assert owner.is_running()
+        assert owner.get_process_info()["pid"] == pid
+    finally:
+        owner.stop()
+
+
+def test_cleanup_kills_orphan_with_dead_parent(tmp_path: Path) -> None:
+    """A leftover xray whose launcher process is gone is a true orphan."""
+    port = _free_port()
+    work = tmp_path / "orphan"
+    work.mkdir()
+    config = work / "config.json"
+    config.write_text(json.dumps(_socks_config(port)), encoding="utf-8")
+
+    spawn = (
+        "import subprocess, time\n"
+        f"subprocess.Popen([{str(XRAY)!r}, 'run', '-c', {str(config)!r}],"
+        " creationflags=0x08000000)\n"
+        "time.sleep(0.3)\n"
+    )
+    # The intermediate process launches xray and exits, leaving a dead parent.
+    subprocess.run(
+        [sys.executable, "-c", spawn],
+        check=True,
+        timeout=15,
+        creationflags=0x08000000,
+    )
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        with socket.socket() as sock:
+            sock.settimeout(0.2)
+            if sock.connect_ex(("127.0.0.1", port)) == 0:
+                break
+        time.sleep(0.1)
+    else:
+        pytest.fail("orphan xray did not start listening")
+
+    other = XrayManager(XRAY, tmp_path / "b" / "config.json")
+    assert other.cleanup_orphan_process() == 1
+
+    # TerminateProcess is asynchronous: poll until the socket is actually gone.
+    deadline = time.monotonic() + 3
+    closed = False
+    while time.monotonic() < deadline:
+        with socket.socket() as sock:
+            sock.settimeout(0.2)
+            if sock.connect_ex(("127.0.0.1", port)) != 0:
+                closed = True
+                break
+        time.sleep(0.1)
+    assert closed, "orphan xray port still open after cleanup"

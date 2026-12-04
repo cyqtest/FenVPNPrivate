@@ -13,7 +13,7 @@ import threading
 import uuid as uuid_module
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 from agent import __version__, connectivity
 from agent.config_builder import BROWSER_INBOUNDS, build_config, build_speedtest_config
@@ -79,6 +79,7 @@ class CoreService:
         xray_path: Path | str,
         runtime_dir: Path | str | None = None,
         inbound_ports: dict[str, int] | None = None,
+        browsers: Sequence[str] | None = None,
         test_target: tuple[str, int, str] = _DEFAULT_TEST_TARGET,
     ) -> None:
         self.data_dir = Path(data_dir)
@@ -87,11 +88,17 @@ class CoreService:
             Path(runtime_dir) if runtime_dir is not None else self.data_dir.parent / "runtime"
         )
         self.inbound_ports = dict(inbound_ports) if inbound_ports else {}
+        self.browsers = tuple(browsers) if browsers else tuple(BROWSER_INBOUNDS)
+        unknown_browsers = set(self.browsers) - set(BROWSER_INBOUNDS)
+        if unknown_browsers:
+            raise PerWindowError(
+                ErrorCode.INVALID_REQUEST, f"unsupported browsers: {sorted(unknown_browsers)}"
+            )
         self.test_target = test_target
 
         verify_ports = tuple(
-            self.inbound_ports.get(browser, default_port)
-            for browser, (_tag, default_port) in BROWSER_INBOUNDS.items()
+            self.inbound_ports.get(browser, BROWSER_INBOUNDS[browser][1])
+            for browser in self.browsers
         )
         self.storage = Storage(self.data_dir / "perwindow.db")
         self.manager = XrayManager(
@@ -194,6 +201,10 @@ class CoreService:
             raise PerWindowError(
                 ErrorCode.BROWSER_NOT_SUPPORTED, f"{browser} is reserved for a future release"
             )
+        if browser not in self.browsers:
+            raise PerWindowError(
+                ErrorCode.INVALID_REQUEST, f"{browser} is not served by this instance"
+            )
         return browser
 
     def _require_node_id(self, payload: dict[str, Any], key: str = "node_id") -> str:
@@ -230,6 +241,8 @@ class CoreService:
         profiles = profiles if profiles is not None else self.storage.list_browser_profiles()
         assignments: dict[str, str] = {}
         for profile in profiles:
+            if profile["browser_id"] not in self.browsers:
+                continue
             if not profile.get("enabled"):
                 continue
             node_id = self._resolve_node_for_browser(profile["browser_id"], profile, settings)
@@ -243,7 +256,11 @@ class CoreService:
         nodes = self.storage.list_nodes()
         assignments = self._resolve_assignments(settings)
         config = build_config(
-            nodes, assignments, route_mode=settings["route_mode"], ports=self.inbound_ports
+            nodes,
+            assignments,
+            route_mode=settings["route_mode"],
+            ports=self.inbound_ports,
+            browsers=self.browsers,
         )
         if not self.manager.apply_config(config):
             raise PerWindowError(
@@ -278,12 +295,13 @@ class CoreService:
         nodes = self.storage.list_nodes()
         names = {node.id: node.name for node in nodes}
         browsers: dict[str, Any] = {}
-        for browser_id, (tag, port) in BROWSER_INBOUNDS.items():
+        for browser_id in self.browsers:
+            tag, default_port = BROWSER_INBOUNDS[browser_id]
             profile = profiles.get(browser_id)
             node_id = (profile or {}).get("node_id")
             browsers[browser_id] = {
                 "inbound_tag": tag,
-                "local_port": port,
+                "local_port": self.inbound_ports.get(browser_id, default_port),
                 "enabled": bool(profile and profile["enabled"]),
                 "node_id": node_id,
                 "node_name": names.get(node_id) if node_id else None,

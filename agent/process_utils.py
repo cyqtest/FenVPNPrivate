@@ -65,10 +65,11 @@ class ProcessInfo:
     pid: int
     name: str
     exe_path: str
+    parent_pid: int
 
 
 def list_processes() -> list[ProcessInfo]:
-    """Return every process (pid + image name) currently running."""
+    """Return every process (pid + image name + parent pid) currently running."""
     snapshot = _kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
     if not snapshot or snapshot == _INVALID_HANDLE:
         raise ctypes.WinError(ctypes.get_last_error())
@@ -80,7 +81,12 @@ def list_processes() -> list[ProcessInfo]:
         ok = _kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
         while ok:
             processes.append(
-                ProcessInfo(pid=entry.th32ProcessID, name=entry.szExeFile, exe_path="")
+                ProcessInfo(
+                    pid=entry.th32ProcessID,
+                    name=entry.szExeFile,
+                    exe_path="",
+                    parent_pid=entry.th32ParentProcessID,
+                )
             )
             ok = _kernel32.Process32NextW(snapshot, ctypes.byref(entry))
     finally:

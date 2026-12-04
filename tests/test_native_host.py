@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from agent import paths
 from agent.core_service import CoreService
 from agent.errors import ErrorCode
 from agent.native_host import (
@@ -252,8 +253,34 @@ def test_frozen_spawn_command_uses_core_service_exe(monkeypatch) -> None:
         str(Path(sys.executable).resolve().parent / "CoreService.exe"),
         "--port",
         "37651",
+        "--instance",
+        "chrome",
     ]
     assert host._service_spawn_command() == expected
+
+
+def test_spawn_command_carries_instance_id(monkeypatch) -> None:
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    host = NativeHost(
+        browser="chrome", ensure_service=False, instance=paths.INSTANCES["chrome-b"]
+    )
+    assert host._service_spawn_command() == [
+        str(Path(sys.executable).resolve().parent / "CoreService.exe"),
+        "--port",
+        "37652",
+        "--instance",
+        "chrome-b",
+    ]
+
+
+def test_instance_data_dir_is_per_instance(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "CoreService.exe"))
+    monkeypatch.delenv("PERWINDOW_DATA_DIR", raising=False)
+    host = NativeHost(
+        browser="chrome", ensure_service=False, instance=paths.INSTANCES["chrome-b"]
+    )
+    assert host._data_dir == tmp_path / "perwindow-data" / "chrome-b" / "data"
 
 
 def test_dev_spawn_command_uses_python_module() -> None:
@@ -268,6 +295,8 @@ def test_dev_spawn_command_uses_python_module() -> None:
         "agent.main",
         "--port",
         "12345",
+        "--instance",
+        "chrome",
     ]
 
 

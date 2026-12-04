@@ -3,9 +3,13 @@ r"""Runtime registration of the native messaging hosts (HKCU, per user).
 Chrome and Edge only launch ``NativeHost.exe`` after finding a host manifest
 via ``HKCU\Software\{vendor}\NativeMessagingHosts\<name>``. Writing that key
 is therefore done by the core service itself: the manifest JSON and the cmd
-wrapper are generated into ``%LOCALAPPDATA%\PerWindow\native-host\`` with
-absolute paths, so starting the service once (from the portable folder) keeps
-the registration correct even after the folder is moved.
+wrapper are generated into ``<portable>\native-host\`` with absolute paths,
+so starting the service once (from the portable folder) keeps the
+registration correct even after the folder is moved.
+
+The portable build is multi-instance: every entry in ``paths.INSTANCES``
+gets its own host name, its own wrapper (carrying ``--instance`` and its
+service port) and its own HKCU key, all from this one package folder.
 
 Dev builds (``python -m agent.main``) have no ``NativeHost.exe`` next to them
 and are never registered; the development wrappers under
@@ -19,7 +23,7 @@ import codecs
 import hashlib
 import json
 from pathlib import Path
-from typing import Protocol, Sequence
+from typing import Protocol
 
 import winreg
 
@@ -29,8 +33,6 @@ from agent.logger import get_logger
 
 logger = get_logger("agent.native_registry")
 
-BROWSERS = ("chrome", "edge")
-HOST_NAMES = {"chrome": "com.perwindow.chrome", "edge": "com.perwindow.edge"}
 # Host ids used before the PerWindow rename. Dropped from HKCU on every
 # register/unregister so stale entries can never launch the old build's
 # wrapper from the old data directory.
@@ -75,8 +77,8 @@ class _WinregBackend:
 
 
 def hosts_dir() -> Path:
-    """Generated manifests/wrappers live under the data root."""
-    return paths.data_root() / "native-host"
+    """Generated manifests/wrappers: next to the exe (portable), else data root."""
+    return paths.hosts_dir()
 
 
 def _drop_legacy_host(backend: _RegistryBackend, browser: str) -> None:
@@ -93,15 +95,17 @@ def _drop_legacy_host(backend: _RegistryBackend, browser: str) -> None:
     logger.info("removed legacy registration %s", subkey)
 
 
-def register(
-    browsers: Sequence[str] = BROWSERS,
+def register_all(
     *,
     app_root: Path | None = None,
     out_dir: Path | None = None,
-    service_port: int = paths.SERVICE_PORT,
     registry: _RegistryBackend | None = None,
 ) -> dict[str, Path]:
-    """(Re)generate host manifests and point HKCU at them. Idempotent."""
+    """(Re)generate host manifests for every instance and point HKCU at them.
+
+    Idempotent: files are rewritten only when their content changed and
+    registry values only when they differ.
+    """
     backend = registry or _WinregBackend()
     root = Path(app_root) if app_root else paths.app_dir()
     out = Path(out_dir) if out_dir else hosts_dir()
@@ -115,31 +119,34 @@ def register(
     out.mkdir(parents=True, exist_ok=True)
 
     written: dict[str, Path] = {}
-    for browser in browsers:
-        _drop_legacy_host(backend, browser)
-        host_name = HOST_NAMES[browser]
-        extension_id = _extension_id(root, browser)
-        cmd_path = out / f"native-host-{browser}.cmd"
-        manifest_path = out / f"{host_name}.json"
-        _write_cmd(cmd_path, exe, browser, service_port)
-        _write_manifest(manifest_path, host_name, browser, cmd_path, extension_id)
+    for instance in paths.INSTANCES.values():
+        _drop_legacy_host(backend, instance.browser)
+        extension_id = _extension_id(root, instance.extension_dir)
+        cmd_path = out / f"native-host-{instance.id}.cmd"
+        manifest_path = out / f"{instance.host_name}.json"
+        _write_cmd(cmd_path, exe, instance)
+        _write_manifest(manifest_path, instance.host_name, cmd_path, extension_id)
 
-        subkey = rf"{_REG_BASES[browser]}\{host_name}"
+        subkey = rf"{_REG_BASES[instance.browser]}\{instance.host_name}"
         if backend.get_default(subkey) != str(manifest_path):
             backend.set_default(subkey, str(manifest_path))
-            logger.info("registered %s -> %s", host_name, manifest_path)
+            logger.info("registered %s -> %s", instance.host_name, manifest_path)
         else:
-            logger.debug("registration unchanged for %s", host_name)
-        written[browser] = manifest_path
+            logger.debug("registration unchanged for %s", instance.host_name)
+        written[instance.id] = manifest_path
     return written
 
 
-def unregister(browsers: Sequence[str] = BROWSERS, *, registry: _RegistryBackend | None = None) -> None:
-    """Remove the HKCU registration entries; missing entries are skipped."""
+def unregister_all(*, registry: _RegistryBackend | None = None) -> None:
+    """Remove the HKCU registration entries of every instance; missing are skipped."""
     backend = registry or _WinregBackend()
-    for browser in browsers:
-        for host_name in (HOST_NAMES[browser], LEGACY_HOST_NAMES[browser]):
-            subkey = rf"{_REG_BASES[browser]}\{host_name}"
+    seen: set[str] = set()
+    for instance in paths.INSTANCES.values():
+        for host_name in (instance.host_name, LEGACY_HOST_NAMES[instance.browser]):
+            subkey = rf"{_REG_BASES[instance.browser]}\{host_name}"
+            if subkey in seen:
+                continue
+            seen.add(subkey)
             if backend.get_default(subkey) is None:
                 logger.debug("not registered: %s", host_name)
                 continue
@@ -151,9 +158,9 @@ def unregister(browsers: Sequence[str] = BROWSERS, *, registry: _RegistryBackend
             logger.info("unregistered %s", host_name)
 
 
-def _extension_id(root: Path, browser: str) -> str:
+def _extension_id(root: Path, extension_dir: str) -> str:
     """Derive the stable extension ID from the manifest's public ``key``."""
-    manifest_path = root / "extension" / browser / "manifest.json"
+    manifest_path = root / "extension" / extension_dir / "manifest.json"
     try:
         key = json.loads(manifest_path.read_text(encoding="utf-8"))["key"]
         der = base64.b64decode(key)
@@ -165,11 +172,12 @@ def _extension_id(root: Path, browser: str) -> str:
     return hashlib.sha256(der).hexdigest()[:32].translate(_HEX_TO_LETTER)
 
 
-def _write_cmd(path: Path, exe: Path, browser: str, port: int) -> None:
+def _write_cmd(path: Path, exe: Path, instance: paths.Instance) -> None:
     lines = [
         "@echo off",
         "REM Auto-generated by PerWindow core service; do not edit.",
-        f'"{exe}" --browser {browser} --service-url http://127.0.0.1:{port}',
+        f'"{exe}" --browser {instance.browser} --instance {instance.id}'
+        f" --service-url http://127.0.0.1:{instance.service_port}",
     ]
     data = ("\r\n".join(lines) + "\r\n").encode(_CMD_ENCODING)
     if not path.exists() or path.read_bytes() != data:
@@ -180,13 +188,12 @@ def _write_cmd(path: Path, exe: Path, browser: str, port: int) -> None:
 def _write_manifest(
     path: Path,
     host_name: str,
-    browser: str,
     cmd_path: Path,
     extension_id: str,
 ) -> None:
     manifest = {
         "name": host_name,
-        "description": f"PerWindow native messaging host ({browser})",
+        "description": f"PerWindow native messaging host ({host_name})",
         "path": str(cmd_path),
         "type": "stdio",
         "allowed_origins": [f"chrome-extension://{extension_id}/"],

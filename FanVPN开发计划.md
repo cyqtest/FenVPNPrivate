@@ -1463,3 +1463,53 @@ V2.0：
 **最重要的技术原则：先确保 Xray 单实例多入站路由正确，再开发浏览器界面。**
 
 只要 Xray 路由和浏览器端口隔离正确，Chrome、Edge 的独立节点选择就有可靠的底层基础。
+
+## 十八、单包多实例（v0.9.5）
+
+便携包升级为「一个包、多个隔离实例」：同一台电脑上的多个浏览器
+（含同一浏览器的多个独立 user-data-dir 配置，如系统 Chrome 与 ChromeGo）
+各自运行一个独立实例，节点/订阅/连接状态完全隔离；整包拷贝到其他电脑即可使用。
+
+### 18.1 实例表（内置，无需用户配置）
+
+| 实例 id | 服务对象 | Native host | SOCKS | service_port | 扩展目录 |
+|---|---|---|---|---|---|
+| `chrome` | 系统 Chrome | `com.perwindow.chrome` | 10808 | 37651 | `extension\chrome` |
+| `chrome-b` | 同一 Chrome 的第二个配置 | `com.perwindow.chrome.b` | 10809 | 37652 | `extension\chrome-b` |
+| `edge` | 系统 Edge | `com.perwindow.edge` | 10818 | 37653 | `extension\edge` |
+| `edge-b` | 同一 Edge 的第二个配置 | `com.perwindow.edge.b` | 10819 | 37654 | `extension\edge-b` |
+
+约束：同一浏览器的两个变体扩展 ID 相同（同一 manifest key），
+**必须装在同一个浏览器的不同 user-data-dir/profile 中**；同一 profile 只能装一个。
+
+### 18.2 实例身份与数据
+
+- 实例身份链路：扩展 → wrapper（`--instance <id> --service-url <端口>`）
+  → NativeHost（按实例读 token、拉起服务）→ CoreService（`--instance <id>`）。
+- 数据根：frozen 构建 = `<包>\perwindow-data\<实例>\{data,runtime,logs}`；
+  开发构建保持 `%LOCALAPPDATA%\PerWindow`（单实例）。
+- `PERWINDOW_DATA_ROOT` 环境变量仍然最高优先（多实例共享同一目录时自行承担后果）。
+- host 清单与 wrapper 生成在 `<包>\native-host\`（全部实例共用一份），
+  由 `CoreService.exe --register-hosts` / 服务启动时一次性注册全部 4 个实例。
+- 服务端口 bind 仍是每个实例的单实例锁；`启动.cmd` 只注册、不常驻，
+  各实例服务由对应扩展首次连接时自动拉起。
+
+### 18.3 孤儿 Xray 清理（多实例共享同一 xray.exe）
+
+四个实例共用包内同一个 `xray.exe`，镜像路径相同，旧的
+「按完整路径杀孤儿」会互杀其他实例正在运行的 Xray。因此清理规则收紧为：
+
+1. 只考虑镜像名与包内 xray.exe 相同的进程（外部 xray，如 v2rayN，仍然不碰）；
+2. **父进程存活且父进程镜像名等于本服务镜像名（frozen 为 `CoreService.exe`，
+   开发为解释器名）的进程视为其他实例的活进程，跳过**；
+3. 只有父进程已死（或父 PID 被无关进程复用）的才是真孤儿，才终止。
+
+### 18.4 构建与分发
+
+- `build/build_portable.py` 在 staging 目录组装并打 zip（zip 永不含运行数据），
+  再把 staging 覆盖到 `dist\PerWindow-Portable\`（保留其中的 `perwindow-data\`
+  与 `native-host\`，重建不清数据）。
+- `extension\chrome-b`、`extension\edge-b` 由构建从基础变体生成：
+  manifest（含 key → 扩展 ID）原样复制，仅 `config.js` 的
+  `nativeHostName` / `socksPort` 不同。
+- 分发 zip 解压后即为完整包；升级已部署的包时直接覆盖文件即可，实例数据不丢。

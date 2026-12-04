@@ -32,7 +32,6 @@ from agent.security import unprotect
 
 logger = get_logger(__name__)
 
-DEFAULT_SERVICE_PORT = paths.SERVICE_PORT
 #: Chrome Native Messaging hard limit for messages in either direction.
 MAX_MESSAGE_BYTES = 1_048_576
 
@@ -84,21 +83,25 @@ class NativeHost:
         self,
         *,
         browser: str,
-        service_url: str = f"http://127.0.0.1:{DEFAULT_SERVICE_PORT}",
+        service_url: str | None = None,
         request_timeout: float = 90.0,
         ensure_service: bool = True,
         service_command: list[str] | None = None,
         service_cwd: Path | str | None = None,
         data_dir: Path | str | None = None,
+        instance: paths.Instance | None = None,
     ) -> None:
         if browser not in ("chrome", "edge"):
             raise PerWindowError(ErrorCode.INVALID_REQUEST, f"unsupported browser: {browser}")
         self.browser = browser
-        self.service_url = service_url.rstrip("/")
+        self.instance = instance or paths.INSTANCES[paths.DEFAULT_INSTANCE]
+        self.service_url = (
+            service_url or f"http://127.0.0.1:{self.instance.service_port}"
+        ).rstrip("/")
         self.request_timeout = request_timeout
         self.ensure_service = ensure_service
         self.service_cwd = Path(service_cwd) if service_cwd else paths.app_dir()
-        self._data_dir = Path(data_dir) if data_dir else paths.data_dir()
+        self._data_dir = Path(data_dir) if data_dir else paths.data_dir(self.instance.id)
         self._spawn_command = service_command
         self._process: subprocess.Popen[bytes] | None = None
 
@@ -119,8 +122,14 @@ class NativeHost:
         port = str(self._service_port())
         if paths.is_frozen():
             exe_dir = Path(sys.executable).resolve().parent
-            return [str(exe_dir / "CoreService.exe"), "--port", port]
-        return [sys.executable, "-m", "agent.main", "--port", port]
+            return [
+                str(exe_dir / "CoreService.exe"),
+                "--port",
+                port,
+                "--instance",
+                self.instance.id,
+            ]
+        return [sys.executable, "-m", "agent.main", "--port", port, "--instance", self.instance.id]
 
     def _ensure_service(self) -> None:
         if self._service_reachable():
@@ -287,20 +296,23 @@ class NativeHost:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="PerWindow native messaging host")
     parser.add_argument("--browser", required=True, choices=["chrome", "edge"])
-    parser.add_argument(
-        "--service-url", default=f"http://127.0.0.1:{DEFAULT_SERVICE_PORT}"
-    )
+    parser.add_argument("--instance", default=paths.DEFAULT_INSTANCE, choices=tuple(paths.INSTANCES))
+    parser.add_argument("--service-url", default=None)
     parser.add_argument("--request-timeout", type=float, default=90.0)
     parser.add_argument("--no-spawn", action="store_true")
     args = parser.parse_args(argv)
 
+    instance = paths.get_instance(args.instance)
+    service_url = args.service_url or f"http://127.0.0.1:{instance.service_port}"
+
     # stdout/stderr belong to the messaging pipe/debugger: log to file only.
-    configure_logging(paths.logs_dir(), console=False)
+    configure_logging(paths.logs_dir(instance.id), console=False)
     host = NativeHost(
         browser=args.browser,
-        service_url=args.service_url,
+        service_url=service_url,
         request_timeout=args.request_timeout,
         ensure_service=not args.no_spawn,
+        instance=instance,
     )
     return host.serve()
 
