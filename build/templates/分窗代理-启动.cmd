@@ -19,4 +19,6 @@ echo     system Chrome  -^> extension\chrome
 echo     ChromeGo       -^> extension\chrome-b
 echo     Edge           -^> extension\edge
 echo   Each browser imports its own subscription; data stays separate per browser.
+echo   Need another browser? Add a row to instances.json, re-run this script,
+echo   then load the generated extension\^<id^> folder in that browser.
 pause
