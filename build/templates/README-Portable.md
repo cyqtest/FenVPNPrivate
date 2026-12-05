@@ -16,6 +16,7 @@ PerWindow-Portable/
 ├── 分窗代理-启动.cmd         一键：注册 Native Messaging 宿主（服务按需自动启动）
 ├── 分窗代理-卸载.cmd         一键：反注册宿主（卸载第一步）
 ├── xray.exe / geoip.dat / geosite.dat / wintun.dll
+├── instances.json               实例表：每个浏览器实例一行（主机名 / SOCKS 端口 / 服务端口）
 ├── extension/
 │   ├── chrome/              Chrome 扩展（系统 Chrome 用）
 │   ├── chrome-b/            Chrome 扩展（同一浏览器的第二个配置用，如 ChromeGo）
@@ -31,10 +32,13 @@ PerWindow-Portable/
 
 | 浏览器 | 加载的扩展目录 | 本地 SOCKS 端口 |
 |---|---|---|
-| 系统 Chrome（默认配置） | `extension\chrome` | 10808 |
-| 同一 Chrome 的第二个配置（ChromeGo 等） | `extension\chrome-b` | 10809 |
-| 系统 Edge（默认配置） | `extension\edge` | 10818 |
-| 同一 Edge 的第二个配置 | `extension\edge-b` | 10819 |
+| 系统 Chrome（默认配置） | `extension\chrome` | 11888 |
+| 同一 Chrome 的第二个配置（ChromeGo 等） | `extension\chrome-b` | 11889 |
+| 系统 Edge（默认配置） | `extension\edge` | 11890 |
+| 同一 Edge 的第二个配置 | `extension\edge-b` | 11891 |
+
+端口规则：SOCKS = 11888 + 序号、服务 = 11988 + 序号。已避开 v2rayN（10808/10809）、
+Clash（7890/7891）等常见默认端口，也低于 Windows 动态端口范围。
 
 注意：`chrome` 与 `chrome-b` 的扩展 ID 相同（同一密钥），
 **同一个浏览器配置里只能加载其中一个**；`edge` 与 `edge-b` 同理。
@@ -65,12 +69,32 @@ PerWindow-Portable/
 
 **每个浏览器实例各自导入自己的订阅**——节点库按实例完全隔离，互不可见。
 
+## 新增一个浏览器（实例）
+
+1. 用记事本打开 `instances.json`，照现有格式加一行，例如：
+
+   ```json
+   { "id": "chrome-c", "browser": "chrome",
+     "host_name": "com.perwindow.chrome.c", "socks_port": 11892, "service_port": 11992 }
+   ```
+
+   - `id`：小写字母、数字、连字符（同时用作扩展目录名和数据目录名）；
+   - `socks_port` / `service_port`：不能与其他行重复；
+   - `browser`：目前支持 `chrome` / `edge`。
+
+2. 重新双击 `分窗代理-启动.cmd`：自动生成 `extension\<id>\` 并注册宿主；
+   从表中删除的行，其注册也会在此时清理。
+3. 在新浏览器的独立配置目录里加载 `extension\<id>\`
+   （同品牌扩展 ID 相同，必须各用各的配置目录）。
+
 ## 换电脑 / 复制
 
 - 把整个 `PerWindow-Portable` 文件夹复制到新电脑，重复「安装步骤」即可，
   无需改任何配置；host 注册指向当前文件夹，每次启动自动纠正。
 - 复制前如果已经在用，`perwindow-data\` 会连同各实例数据一起被带走；
   要干净分发请使用发布 zip（不含数据），或先删除 `perwindow-data\`。
+- 升级已部署的包时，只覆盖程序文件、`instances.json` 和 `extension\`，
+  **不要覆盖 `perwindow-data\`**（各实例的节点和订阅在里面）。
 - 同一台电脑只保留一个 `PerWindow-Portable` 文件夹：
   宿主注册是当前用户全局的，后注册的包会覆盖先注册的。
 
@@ -96,8 +120,9 @@ PerWindow-Portable/
 
 - **连接失败 / 显示未运行**：确认 `CoreService.exe` 可执行（首次运行 Windows 可能
   询问防火墙——仅监听 127.0.0.1，允许即可）。
-- **端口占用**：各实例端口见上表（另有 10819 / 37654 为 edge-b 预留）。
-  若与 v2rayN 等工具冲突，请调整对方端口后重试。
+- **端口占用**：SOCKS 端口从 11888 起、服务端口从 11988 起（见前表），已避开
+  v2rayN（10808/10809）、Clash（7890/7891）等常见默认端口。若仍与个别程序冲突，
+  在 `instances.json` 中调整该行端口后重新运行 `分窗代理-启动.cmd`。
 - **扩展 ID 不匹配**：不要修改 `extension\*\manifest.json` 中的 `key` 字段；
   修改后 ID 会变化，Native Messaging 会被拒绝。
 - **同一浏览器两个配置隔离的前提**：两个配置必须使用不同的

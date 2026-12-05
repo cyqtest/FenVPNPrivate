@@ -6,6 +6,7 @@ hive is never touched.
 
 import json
 import logging
+import shutil
 import sys
 from pathlib import Path
 
@@ -26,7 +27,7 @@ HOST_NAMES = {
     "edge-b": "com.perwindow.edge.b",
 }
 BROWSERS = {"chrome": "chrome", "chrome-b": "chrome", "edge": "edge", "edge-b": "edge"}
-SERVICE_PORTS = {"chrome": 37651, "chrome-b": 37652, "edge": 37653, "edge-b": 37654}
+SERVICE_PORTS = {"chrome": 11988, "chrome-b": 11989, "edge": 11990, "edge-b": 11991}
 SUBKEY_BASES = {
     "chrome": r"Software\Google\Chrome\NativeMessagingHosts",
     "edge": r"Software\Microsoft\Edge\NativeMessagingHosts",
@@ -56,8 +57,19 @@ class FakeRegistry:
         self.values[subkey] = value
 
     def delete(self, subkey: str) -> None:
+        # Mirror winreg: deleting a missing key raises instead of passing.
+        if subkey not in self.values:
+            raise OSError(f"missing key: {subkey}")
         self.deletes.append(subkey)
         self.values.pop(subkey)
+
+
+@pytest.fixture
+def restore_instances():
+    """load-instances style changes mutate the module table; restore it."""
+    snapshot = dict(paths.INSTANCES)
+    yield
+    paths._install(list(snapshot.values()))  # noqa: SLF001
 
 
 def make_app_root(tmp_path: Path) -> Path:
@@ -130,11 +142,12 @@ def test_register_all_is_idempotent(tmp_path) -> None:
 
 def test_unregister_all_removes_only_our_entries(tmp_path) -> None:
     root = make_app_root(tmp_path)
+    out = tmp_path / "native-host"
     fake = FakeRegistry()
     fake.set_default("Software\\SomeOtherApp\\Host", r"C:\elsewhere\host.json")
 
-    native_registry.register_all(app_root=root, out_dir=tmp_path / "native-host", registry=fake)
-    native_registry.unregister_all(registry=fake)
+    native_registry.register_all(app_root=root, out_dir=out, registry=fake)
+    native_registry.unregister_all(registry=fake, out_dir=out)
 
     assert all(subkey not in fake.values for subkey in SUBKEYS.values())
     assert fake.values["Software\\SomeOtherApp\\Host"] == r"C:\elsewhere\host.json"
@@ -157,12 +170,13 @@ def test_register_all_removes_legacy_entries(tmp_path) -> None:
 
 def test_unregister_all_removes_legacy_entries_too(tmp_path) -> None:
     root = make_app_root(tmp_path)
+    out = tmp_path / "native-host"
     fake = FakeRegistry()
     for subkey in LEGACY_SUBKEYS.values():
         fake.set_default(subkey, r"C:\old\FanVPNPrivate\native-host\host.json")
 
-    native_registry.register_all(app_root=root, out_dir=tmp_path / "native-host", registry=fake)
-    native_registry.unregister_all(registry=fake)
+    native_registry.register_all(app_root=root, out_dir=out, registry=fake)
+    native_registry.unregister_all(registry=fake, out_dir=out)
 
     leftover = [k for k in list(SUBKEYS.values()) + list(LEGACY_SUBKEYS.values()) if k in fake.values]
     assert leftover == []
@@ -177,12 +191,90 @@ def test_register_all_requires_native_host_exe(tmp_path) -> None:
 
 def test_register_all_requires_extension_key(tmp_path) -> None:
     root = make_app_root(tmp_path)
+    # A brand base manifest without its key is a hard error: the extension ID
+    # must stay stable. Variant manifests are repaired from the base instead.
+    base = root / "extension" / "chrome" / "manifest.json"
+    data = json.loads(base.read_text(encoding="utf-8"))
+    del data["key"]
+    base.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(PerWindowError):
+        native_registry.register_all(app_root=root, out_dir=tmp_path / "out", registry=FakeRegistry())
+
+
+def test_register_all_repairs_broken_variant_manifest(tmp_path) -> None:
+    """A variant manifest that lost its key is repaired from the brand base."""
+    root = make_app_root(tmp_path)
     manifest = root / "extension" / "chrome-b" / "manifest.json"
     data = json.loads(manifest.read_text(encoding="utf-8"))
     del data["key"]
     manifest.write_text(json.dumps(data), encoding="utf-8")
-    with pytest.raises(PerWindowError):
-        native_registry.register_all(app_root=root, out_dir=tmp_path / "out", registry=FakeRegistry())
+
+    native_registry.register_all(app_root=root, out_dir=tmp_path / "out", registry=FakeRegistry())
+
+    repaired = json.loads(manifest.read_text(encoding="utf-8"))
+    assert "key" in repaired
+
+
+def test_register_all_materializes_new_variant_from_table(tmp_path, restore_instances) -> None:
+    """A row added to the instance table gets its extension folder generated
+    from the brand base folder at registration time."""
+    root = make_app_root(tmp_path)
+    shutil.rmtree(root / "extension" / "chrome-b")
+    paths._install(  # noqa: SLF001
+        [
+            *paths.INSTANCES.values(),
+            paths.Instance(
+                id="chrome-c",
+                browser="chrome",
+                host_name="com.perwindow.chrome.c",
+                socks_port=11892,
+                service_port=11992,
+                extension_dir="chrome-c",
+            ),
+        ]
+    )
+
+    written = native_registry.register_all(app_root=root, out_dir=tmp_path / "out", registry=FakeRegistry())
+
+    assert set(written) == {"chrome", "chrome-b", "edge", "edge-b", "chrome-c"}
+    assert (root / "extension" / "chrome-b" / "config.js").exists()
+    config = (root / "extension" / "chrome-c" / "config.js").read_text(encoding="utf-8")
+    assert 'nativeHostName: "com.perwindow.chrome.c"' in config
+    assert 'browserId: "chrome"' in config
+    assert "socksPort: 11892" in config
+    manifest = json.loads((tmp_path / "out" / "com.perwindow.chrome.c.json").read_text(encoding="utf-8"))
+    assert manifest["allowed_origins"] == ["chrome-extension://kpeebmgeingaflmmcahkfajhnnncmbfc/"]
+
+
+def test_register_all_removes_stale_hosts(tmp_path) -> None:
+    """Hosts no longer in the instance table lose their files and HKCU keys;
+    other apps' entries are never touched."""
+    root = make_app_root(tmp_path)
+    out = tmp_path / "native-host"
+    fake = FakeRegistry()
+    out.mkdir(parents=True)
+    stale_manifest = out / "com.perwindow.chrome.old.json"
+    stale_manifest.write_text(
+        json.dumps(
+            {
+                "name": "com.perwindow.chrome.old",
+                "path": str(out / "native-host-chrome-old.cmd"),
+            }
+        ),
+        encoding="utf-8",
+    )
+    (out / "native-host-chrome-old.cmd").write_bytes(b"@echo off")
+    stale_key = r"Software\Google\Chrome\NativeMessagingHosts\com.perwindow.chrome.old"
+    fake.set_default(stale_key, str(stale_manifest))
+    other_key = r"Software\Google\Chrome\NativeMessagingHosts\com.other.tool"
+    fake.set_default(other_key, r"C:\elsewhere\other.json")
+
+    native_registry.register_all(app_root=root, out_dir=out, registry=fake)
+
+    assert stale_key not in fake.values
+    assert not stale_manifest.exists()
+    assert not (out / "native-host-chrome-old.cmd").exists()
+    assert fake.values[other_key] == r"C:\elsewhere\other.json"
 
 
 def test_main_register_hosts_flag_fails_cleanly_in_dev(tmp_path, monkeypatch) -> None:

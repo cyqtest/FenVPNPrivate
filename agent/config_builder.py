@@ -10,9 +10,11 @@ from agent.models import Node
 ROUTE_MODES = ("global", "smart")
 
 #: browser id -> (inboundTag, local SOCKS port); Firefox stays reserved in V1.0.
+#: Production always passes explicit ports from the instance table; these
+#: defaults only apply to callers that don't (legacy single-instance mode).
 BROWSER_INBOUNDS: dict[str, tuple[str, int]] = {
-    "chrome": ("chrome-in", 10808),
-    "edge": ("edge-in", 10818),
+    "chrome": ("chrome-in", 11888),
+    "edge": ("edge-in", 11890),
     "firefox": ("firefox-in", 10828),
 }
 

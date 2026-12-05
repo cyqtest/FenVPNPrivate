@@ -1474,13 +1474,14 @@ V2.0：
 
 | 实例 id | 服务对象 | Native host | SOCKS | service_port | 扩展目录 |
 |---|---|---|---|---|---|
-| `chrome` | 系统 Chrome | `com.perwindow.chrome` | 10808 | 37651 | `extension\chrome` |
-| `chrome-b` | 同一 Chrome 的第二个配置 | `com.perwindow.chrome.b` | 10809 | 37652 | `extension\chrome-b` |
-| `edge` | 系统 Edge | `com.perwindow.edge` | 10818 | 37653 | `extension\edge` |
-| `edge-b` | 同一 Edge 的第二个配置 | `com.perwindow.edge.b` | 10819 | 37654 | `extension\edge-b` |
+| `chrome` | 系统 Chrome | `com.perwindow.chrome` | 11888 | 11988 | `extension\chrome` |
+| `chrome-b` | 同一 Chrome 的第二个配置 | `com.perwindow.chrome.b` | 11889 | 11989 | `extension\chrome-b` |
+| `edge` | 系统 Edge | `com.perwindow.edge` | 11890 | 11990 | `extension\edge` |
+| `edge-b` | 同一 Edge 的第二个配置 | `com.perwindow.edge.b` | 11891 | 11991 | `extension\edge-b` |
 
 约束：同一浏览器的两个变体扩展 ID 相同（同一 manifest key），
 **必须装在同一个浏览器的不同 user-data-dir/profile 中**；同一 profile 只能装一个。
+（v0.9.6 起实例表外置为包根目录的 instances.json，端口与新增实例见 §18.5；上表为 v0.9.5 的初始值。）
 
 ### 18.2 实例身份与数据
 
@@ -1522,3 +1523,27 @@ V2.0：
 - 操作类消息的响应直接携带最新状态（`{state, enabled, lastError}` 加各接口自身字段），
   popup 成功时直接渲染，不再追加 `ui-state` 刷新；仅失败时重新同步一次。
   点击节点不再预检 `get_state`（模式取自 `chrome.storage.local` 缓存，无缓存时才回源）。
+
+### 18.5 实例表外置与端口迁移（v0.9.6）
+
+- **实例表外置**：`paths.py` 不再内置实例清单，改为读取 exe 旁边的
+  `instances.json`（开发模式在 `%LOCALAPPDATA%\PerWindow\`；缺失时按内置默认
+  生效）。客户加一行即可新增浏览器实例：`id`（小写字母/数字/连字符，同时用作
+  扩展目录名和数据目录名）、`browser`（chrome/edge）、`host_name`、`socks_port`、
+  `service_port`；id、host_name 与两个端口都必须唯一，非法表直接报错拒绝启动，
+  绝不静默回退。
+- **扩展目录改为注册时生成**：`extension/<id>\` 在注册时（`启动.cmd` / 服务启动
+  自动注册）从品牌基础目录（`extension\chrome` / `extension\edge`）自动同步生成，
+  `config.js` 一律由表生成——变体目录的 manifest 损坏也会被基础目录自动修复，
+  扩展 ID 保持稳定。构建产物只包含两个品牌基础目录和默认 `instances.json`。
+- **删除实例**：从表中删除一行后，其宿主清单与注册表项在下次注册/卸载时自动
+  清理；只认注册目录里的清单文件，其他应用的注册不受影响。
+- **端口迁移**：SOCKS = 11888 + n、服务 = 11988 + n。原 10808/10809 与 v2rayN
+  默认端口冲突；原 3765x 服务端口落在 Windows 动态端口范围内（本机 32768 起），
+  可能被随机外连占用导致绑定失败并被误报为「已有实例」。新段低于动态端口范围
+  下限，且避开 Clash（7890/7891）、Tor（9050）、Hiddify（12334）等常见默认值。
+- **迁移注意**：升级后必须重新加载扩展——浏览器残留的代理设置仍指向旧端口，
+  处于断开状态的实例不会被清掉，重新连接一次即可修正；随后双击 `启动.cmd`
+  重新生成宿主清单（服务端口已变更）。
+- `config_builder.BROWSER_INBOUNDS` 的端口只是旧式单实例默认值，生产路径一律
+  使用实例表端口；表缺失时冻结构建写入默认表，开发模式仅使用默认值不落盘。

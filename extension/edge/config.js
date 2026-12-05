@@ -1,9 +1,9 @@
-// Per-browser build configuration. The Chrome build differs in these three
-// values only; keep everything else identical between chrome/ and edge/.
+// Per-browser build configuration. Generated for the "edge" variant; do not edit.
+// The instance table (instances.json) is the source of truth.
 export const PERWINDOW = {
   nativeHostName: "com.perwindow.edge",
   browserId: "edge",
-  socksPort: 10818,
+  socksPort: 11890,
   requestTimeoutMs: 90000,
   proxyHost: "127.0.0.1",
 };

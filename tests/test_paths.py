@@ -1,11 +1,13 @@
 """Tests for default filesystem locations (env overrides)."""
 
+import json
 import sys
 from pathlib import Path
 
 import pytest
 
 from agent import paths
+from agent.errors import PerWindowError
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows-only")
 
@@ -65,6 +67,10 @@ def test_instance_table_is_complete_and_unique() -> None:
     assert paths.INSTANCES["chrome-b"].browser == "chrome"
     assert paths.INSTANCES["edge"].browser == "edge"
     assert paths.INSTANCES["edge-b"].host_name == "com.perwindow.edge.b"
+    # The bands start at 11888/11988: clear of v2rayN's 10808/10809 defaults
+    # and below the Windows dynamic (ephemeral) port range.
+    assert sorted(socks_ports) == [11888, 11889, 11890, 11891]
+    assert sorted(service_ports) == [11988, 11989, 11990, 11991]
 
 
 def test_get_instance_resolves_and_rejects() -> None:
@@ -72,6 +78,133 @@ def test_get_instance_resolves_and_rejects() -> None:
     assert paths.get_instance("edge-b") is paths.INSTANCES["edge-b"]
     with pytest.raises(ValueError):
         paths.get_instance("nope")
+
+
+@pytest.fixture
+def restore_instances():
+    """load_instances() mutates the module table; restore it after the test."""
+    snapshot = dict(paths.INSTANCES)
+    yield
+    paths._install(list(snapshot.values()))  # noqa: SLF001
+
+
+def test_instances_file_location(tmp_path, monkeypatch) -> None:
+    assert paths.instances_file(tmp_path) == tmp_path / "instances.json"
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "CoreService.exe"))
+    assert paths.instances_file() == tmp_path / "instances.json"
+    monkeypatch.setattr(sys, "frozen", False, raising=False)
+    monkeypatch.setenv("LOCALAPPDATA", str(Path("Z:/no-such-place")))
+    assert paths.instances_file() == Path("Z:/no-such-place") / "PerWindow" / "instances.json"
+
+
+def test_load_instances_missing_file_installs_defaults(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(sys, "frozen", False, raising=False)  # dev: no file written
+    paths.load_instances(tmp_path)
+    assert set(paths.INSTANCES) == {"chrome", "chrome-b", "edge", "edge-b"}
+    assert not (tmp_path / "instances.json").exists()
+
+
+def test_load_instances_missing_file_frozen_writes_defaults(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "CoreService.exe"))
+    monkeypatch.delenv("PERWINDOW_DATA_ROOT", raising=False)
+    paths.load_instances()
+    written = json.loads((tmp_path / "instances.json").read_text(encoding="utf-8"))
+    assert [row["id"] for row in written["instances"]] == [
+        "chrome",
+        "chrome-b",
+        "edge",
+        "edge-b",
+    ]
+    assert written["instances"][0]["socks_port"] == 11888
+
+
+def test_load_instances_reads_custom_table(tmp_path, restore_instances) -> None:
+    custom = {
+        "instances": [
+            {
+                "id": "chrome",
+                "browser": "chrome",
+                "host_name": "com.perwindow.chrome",
+                "socks_port": 11888,
+                "service_port": 11988,
+            },
+            {
+                "id": "chrome-c",
+                "browser": "chrome",
+                "host_name": "com.perwindow.chrome.c",
+                "socks_port": 11892,
+                "service_port": 11992,
+            },
+        ]
+    }
+    (tmp_path / "instances.json").write_text(json.dumps(custom), encoding="utf-8")
+    paths.load_instances(tmp_path)
+    assert set(paths.INSTANCES) == {"chrome", "chrome-c"}
+    assert paths.INSTANCES["chrome-c"].extension_dir == "chrome-c"
+    assert paths.get_instance("chrome-c").socks_port == 11892
+
+
+def test_load_instances_rejects_invalid_tables(tmp_path, restore_instances) -> None:
+    chrome = {
+        "id": "chrome",
+        "browser": "chrome",
+        "host_name": "com.perwindow.chrome",
+        "socks_port": 11888,
+        "service_port": 11988,
+    }
+    cases = {
+        "duplicate socks port": (
+            {
+                "instances": [
+                    chrome,
+                    {**chrome, "id": "chrome-b", "host_name": "com.perwindow.chrome.b"},
+                ]
+            },
+            "socks_port is not unique",
+        ),
+        "unknown browser": (
+            {"instances": [{**chrome, "id": "x", "browser": "brave", "host_name": "com.perwindow.x"}]},
+            "browser must be one of",
+        ),
+        "bad id": (
+            {"instances": [{**chrome, "id": "Chrome_C", "host_name": "com.perwindow.x"}]},
+            "must be lowercase letters, digits and hyphens",
+        ),
+        "port out of range": (
+            {"instances": [{**chrome, "id": "x", "host_name": "com.perwindow.x", "socks_port": 0}]},
+            "must be an integer between 1 and 65535",
+        ),
+        "port as string": (
+            {"instances": [{**chrome, "id": "x", "host_name": "com.perwindow.x", "socks_port": "11888"}]},
+            "must be an integer between 1 and 65535",
+        ),
+        "empty list": ({"instances": []}, "must be a non-empty list"),
+        "rows not a list": ({"instances": {}}, "must be a non-empty list"),
+        "row not an object": ({"instances": ["chrome"]}, "must be an object"),
+        "missing field": (
+            {"instances": [{"id": "x", "browser": "chrome", "host_name": "com.perwindow.x", "socks_port": 1}]},
+            "must be an integer between 1 and 65535",
+        ),
+        "duplicate host name": (
+            {"instances": [chrome, {**chrome, "id": "y"}]},
+            "host_name is not unique",
+        ),
+    }
+    table = tmp_path / "instances.json"
+    for name, (payload, expected) in cases.items():
+        table.write_text(json.dumps(payload), encoding="utf-8")
+        with pytest.raises(PerWindowError) as exc:
+            paths.load_instances(tmp_path)
+        assert expected in str(exc.value), f"{name}: {exc.value}"
+
+    table.write_text("[]", encoding="utf-8")
+    with pytest.raises(PerWindowError):
+        paths.load_instances(tmp_path)
+    table.write_text("{not json", encoding="utf-8")
+    with pytest.raises(PerWindowError):
+        paths.load_instances(tmp_path)
 
 
 def test_frozen_data_root_is_per_instance(tmp_path, monkeypatch) -> None:

@@ -252,7 +252,7 @@ def test_frozen_spawn_command_uses_core_service_exe(monkeypatch) -> None:
     expected = [
         str(Path(sys.executable).resolve().parent / "CoreService.exe"),
         "--port",
-        "37651",
+        "11988",
         "--instance",
         "chrome",
     ]
@@ -267,7 +267,7 @@ def test_spawn_command_carries_instance_id(monkeypatch) -> None:
     assert host._service_spawn_command() == [
         str(Path(sys.executable).resolve().parent / "CoreService.exe"),
         "--port",
-        "37652",
+        "11989",
         "--instance",
         "chrome-b",
     ]

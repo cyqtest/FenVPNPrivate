@@ -23,7 +23,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from agent import __version__  # noqa: E402
+from agent import __version__, paths  # noqa: E402
 
 DIST = ROOT / "dist"
 PORTABLE_NAME = "PerWindow-Portable"
@@ -40,14 +40,9 @@ ENTRY_POINTS = {
 XRAY_FILES = ("xray.exe", "geoip.dat", "geosite.dat", "wintun.dll", "LICENSE", "LICENSE-Wintun")
 LAUNCHERS = ("分窗代理-启动.cmd", "分窗代理-卸载.cmd")
 
-#: Derived extension variants: variant -> (base variant, host name, socks port).
-#: manifest.json (and therefore the extension ID) is copied unchanged from the
-#: base variant, so chrome and chrome-b share one ID and must live in different
-#: browser profiles. Host name and socks port must match agent.paths.INSTANCES.
-EXTENSION_VARIANTS: dict[str, tuple[str, str, int]] = {
-    "chrome-b": ("chrome", "com.perwindow.chrome.b", 10809),
-    "edge-b": ("edge", "com.perwindow.edge.b", 10819),
-}
+#: Browser brands shipped in the package. Per-instance folders (chrome-b, ...)
+#: are generated at registration time (agent.native_registry) from these brand
+#: bases + instances.json, not at build time.
 BASE_VARIANTS = ("chrome", "edge")
 
 
@@ -82,32 +77,11 @@ def run_pyinstaller(name: str, entry: Path) -> Path:
     return output
 
 
-def _write_variant_config(
-    target: Path, variant: str, base: str, host_name: str, socks_port: int
-) -> None:
-    config = target / "config.js"
-    config.write_text(
-        "// Per-browser build configuration. Generated for the "
-        f'"{variant}" variant; keep\n'
-        "// everything else identical between variants.\n"
-        "export const PERWINDOW = {\n"
-        f'  nativeHostName: "{host_name}",\n'
-        f'  browserId: "{base}",\n'
-        f"  socksPort: {socks_port},\n"
-        "  requestTimeoutMs: 90000,\n"
-        '  proxyHost: "127.0.0.1",\n'
-        "};\n",
-        encoding="utf-8",
-    )
-
-
 def _copy_extensions(dst_root: Path) -> None:
+    """Copy the brand base folders; per-instance folders (chrome-b, ...) are
+    generated on the customer's machine at registration time."""
     for name in BASE_VARIANTS:
         shutil.copytree(ROOT / "extension" / name, dst_root / "extension" / name)
-    for variant, (base, host_name, socks_port) in EXTENSION_VARIANTS.items():
-        target = dst_root / "extension" / variant
-        shutil.copytree(ROOT / "extension" / base, target)
-        _write_variant_config(target, variant, base, host_name, socks_port)
     shutil.copy2(ROOT / "extension" / "README.txt", dst_root / "extension" / "README.txt")
 
 
@@ -126,6 +100,13 @@ def assemble() -> str:
             shutil.copy2(src, STAGING / item)
 
     _copy_extensions(STAGING)
+
+    # The editable instance table: single source of truth for host names,
+    # SOCKS ports and service ports. Per-instance extension folders are
+    # generated from it on the customer's machine (agent.native_registry).
+    (STAGING / "instances.json").write_text(
+        paths.serialize_instances(paths.default_instances()), encoding="utf-8"
+    )
 
     for item in LAUNCHERS:
         target = STAGING / item

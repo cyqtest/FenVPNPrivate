@@ -294,6 +294,13 @@ class NativeHost:
 
 
 def main(argv: list[str] | None = None) -> int:
+    try:
+        paths.load_instances()
+    except PerWindowError as exc:
+        # Log under the default instance's dir so the failure is actionable.
+        configure_logging(paths.logs_dir(paths.DEFAULT_INSTANCE), console=False)
+        logger.error("instances.json is invalid: %s", exc, exc_info=True)
+        return 1
     parser = argparse.ArgumentParser(description="PerWindow native messaging host")
     parser.add_argument("--browser", required=True, choices=["chrome", "edge"])
     parser.add_argument("--instance", default=paths.DEFAULT_INSTANCE, choices=tuple(paths.INSTANCES))

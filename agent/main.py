@@ -21,6 +21,7 @@ logger = get_logger("agent.main")
 _EXIT_OK = 0
 _EXIT_BIND_FAILED = 3
 _EXIT_REGISTER_FAILED = 4
+_EXIT_BAD_TABLE = 5
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -49,6 +50,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
+    try:
+        paths.load_instances()
+    except PerWindowError as exc:
+        # The table gates every instance: log under the default instance's dir
+        # so frozen builds leave an actionable file behind.
+        configure_logging(paths.logs_dir(paths.DEFAULT_INSTANCE))
+        logger.error("instances.json is invalid: %s", exc, exc_info=True)
+        return _EXIT_BAD_TABLE
     args = parse_args(argv)
     instance = paths.get_instance(args.instance)
     configure_logging(paths.logs_dir(instance.id))
