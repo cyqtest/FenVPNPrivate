@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from agent import connectivity
+from agent import connectivity, core_service
 from agent.core_service import CoreService
 from agent.errors import ErrorCode
 
@@ -350,12 +350,24 @@ def test_import_subscription_validates_payload(service) -> None:
     )
 
 
-def test_test_nodes_probes_through_temp_instance(service) -> None:
+def test_test_nodes_probes_through_temp_instance(service, monkeypatch) -> None:
     us = service.handle("import_node", {"uri": VLESS_US})["data"]
     jp = service.handle("import_node", {"uri": VLESS_JP})["data"]
 
+    # A dead node waits out the whole probe timeout, so the whole request must
+    # probe in parallel: the probe pool has to receive the speed-test cap.
+    seen: dict[str, object] = {}
+    real_parallel = connectivity.test_via_socks_parallel
+
+    def spy(targets, *args, **kwargs):
+        seen["max_workers"] = kwargs.get("max_workers")
+        return real_parallel(targets, *args, **kwargs)
+
+    monkeypatch.setattr(connectivity, "test_via_socks_parallel", spy)
+
     envelope = service.handle("test_nodes", {})
     assert envelope["success"] is True, envelope
+    assert seen["max_workers"] == core_service._SPEEDTEST_WORKERS  # noqa: SLF001
     results = {r["node_id"]: r for r in envelope["data"]["results"]}
     assert set(results) == {us["id"], jp["id"]}
     # TEST-NET addresses are guaranteed unroutable: probes must fail, not hang.

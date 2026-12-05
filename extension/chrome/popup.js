@@ -4,6 +4,8 @@
 // Response contract: background handlers wrap their result as
 // {success:true, data}; when the inner result itself carries a success flag
 // (service-level failure), send() unwraps it so callers see one shape.
+// Mutating handlers also return the fresh UI state (see applyUi), so a
+// successful action renders from its own response instead of refreshing.
 
 import { PERWINDOW } from "./config.js";
 
@@ -33,7 +35,8 @@ const els = {
 let enabled = false;
 let busy = false;
 let speedResults = {}; // node_id -> {ok, latency_ms}; persisted in chrome.storage.local
-let latestNodes = []; // last rendered node ids, used to chunk the speed test
+let latestNodes = []; // last rendered node ids (speed test, bulk deletes)
+let latencyNodeId = null; // node the switch-foot latency was measured on
 
 function showError(message) {
   showBar(message, false);
@@ -123,6 +126,9 @@ function render(state) {
     : browser.node_id || settings.shared_node_id;
   const effective = byId.get(effectiveId);
   els.node.textContent = effective ? effective.name : "未选择节点";
+  // The latency in the switch foot belongs to the node it was measured on:
+  // hide it once that node is no longer effective or the browser is off.
+  els.latency.hidden = !enabled || latencyNodeId !== effectiveId;
 
   // segmented controls
   els.routeSmart.classList.toggle("active", settings.route_mode === "smart");
@@ -179,34 +185,55 @@ function render(state) {
   latestNodes = nodes.map((node) => node.id);
 }
 
+// Shared by the popup-open refresh and by action responses: both carry
+// {state, enabled, lastError} in the same shape.
+function applyUi(data) {
+  enabled = !!data.enabled;
+  render(data.state);
+  if (data.lastError) showError(data.lastError);
+}
+
+// An action response carries the UI state, except from a service worker that
+// still runs older code after an in-place upgrade: re-sync in that case.
+async function applyOrSync(data) {
+  if (data && data.state) applyUi(data);
+  else await refresh();
+}
+
 async function refresh() {
   const response = await send("ui-state");
   if (!response.success) {
     els.serviceDot.className = "dot off";
     els.status.textContent = "服务未运行";
     els.switch.classList.remove("on");
+    // The switch is drawn as off, so the next click must mean "connect"
+    // rather than replay a stale disconnect.
+    enabled = false;
     showError(
       (response.message || "无法连接本地服务")
         + "。首次使用请双击便携包里的 分窗代理-启动.cmd；本机已装好后点击任意按钮会自动拉起服务。",
     );
     return;
   }
-  const { state, enabled: enabledFlag, lastError } = response.data;
-  enabled = !!enabledFlag;
-  render(state);
-  if (lastError) showError(lastError);
+  applyUi(response.data);
 }
 
 async function withBusy(label, action) {
   if (busy) return;
   setBusy(true, label);
+  // Release before rendering: render() only rewrites the status line when
+  // not busy, so the progress label has to go first. Nothing awaits between
+  // the release and the render on the success path, so no re-click window.
   const response = await action();
   setBusy(false);
-  if (!response.success) {
+  if (response.success) {
+    await applyOrSync(response.data);
+  } else {
     showError(response.message || "操作失败");
+    latencyNodeId = null; // stays hidden through the re-render below
     if (els.latency) els.latency.hidden = true;
+    await refresh();
   }
-  await refresh();
 }
 
 // -- events ------------------------------------------------------------------
@@ -216,6 +243,9 @@ els.switch.addEventListener("click", () => {
 });
 
 els.switch.addEventListener("keydown", (event) => {
+  // Only keys on the switch itself: Enter on the inner test button must
+  // keep its own action instead of toggling the connection.
+  if (event.target !== els.switch) return;
   if (event.key === "Enter" || event.key === " ") {
     event.preventDefault();
     els.switch.click();
@@ -236,7 +266,16 @@ els.nodeList.addEventListener("click", async (event) => {
   if (!item) return;
   const nodeId = item.dataset.id;
   if (del) {
-    withBusy(null, () => send("deleteNode", { nodeId }));
+    // Drop the speed result only once the node is really gone: an in-use
+    // node is refused by the service and keeps its badge.
+    withBusy(null, async () => {
+      const response = await send("deleteNode", { nodeId });
+      if (response.success) {
+        delete speedResults[nodeId];
+        chrome.storage.local.set({ speedResults });
+      }
+      return response;
+    });
   } else {
     withBusy(null, () => send("selectNode", { nodeId }));
   }
@@ -251,21 +290,24 @@ els.test.addEventListener("click", (event) => {
     els.latency.hidden = !response.success;
     if (response.success) {
       els.latency.textContent = `${response.data.latency_ms} ms`;
+      latencyNodeId = response.data.node_id;
       showError("");
     } else {
+      latencyNodeId = null;
       showError(response.message || "测试失败");
     }
     refresh();
   });
 });
 
-// Test in small batches so each node's latency appears (and re-sorts) live.
-const SPEEDTEST_BATCH = 10;
+// One request covers the whole list: the service probes a batch in parallel
+// and caps it at 200 nodes. Smaller batches each waited for their own slowest
+// node and restarted Xray; results now show once, when the request returns.
+const SPEEDTEST_BATCH = 200;
 
 async function runSpeedTest() {
   if (busy || !latestNodes.length) return;
-  // Freeze the id order once: re-rendering between batches re-sorts the list,
-  // and slicing a moving list would skip or re-test nodes.
+  // Snapshot the ids once; the list is only re-rendered after the request.
   const ids = [...latestNodes];
   const total = ids.length;
   const tested = [];
@@ -273,8 +315,6 @@ async function runSpeedTest() {
   try {
     for (let start = 0; start < total; start += SPEEDTEST_BATCH) {
       const chunk = ids.slice(start, start + SPEEDTEST_BATCH);
-      const done = Math.min(start + SPEEDTEST_BATCH, total);
-      setBusy(true, `一键测速中 ${done}/${total}…`);
       const response = await send("testNodes", { nodeIds: chunk });
       if (!response.success) {
         showError(response.message || "一键测速失败");
@@ -285,7 +325,6 @@ async function runSpeedTest() {
         tested.push(item);
       }
       chrome.storage.local.set({ speedResults });
-      await refresh();
     }
     const okCount = tested.filter((item) => item.ok).length;
     showBar(`测速完成：可用 ${okCount} 个，超时 ${tested.length - okCount} 个`, true);
@@ -310,7 +349,7 @@ els.clearNodes.addEventListener("click", async () => {
   speedResults = {};
   chrome.storage.local.set({ speedResults });
   showBar(`已删除 ${response.data.deleted} 个节点`, true);
-  await refresh();
+  await applyOrSync(response.data);
 });
 
 els.deleteFailed.addEventListener("click", async () => {
@@ -334,10 +373,11 @@ els.deleteFailed.addEventListener("click", async () => {
   const parts = [`已删除 ${deleted.length} 个`];
   if (skippedCount) parts.push(`跳过 ${skippedCount} 个正在使用`);
   showBar(parts.join("，"), true);
-  await refresh();
+  await applyOrSync(response.data);
 });
 
 async function importNode() {
+  if (busy) return;
   const text = els.importUri.value.trim();
   if (!text) {
     showError("请先粘贴节点链接、订阅内容或订阅 URL");
@@ -361,7 +401,7 @@ async function importNode() {
     if (failed) parts.push(`失败 ${failed} 个`);
     showBar(parts.join("，"), true);
   }
-  await refresh();
+  await applyOrSync(response.data);
 }
 
 function importErrorMessage(response) {

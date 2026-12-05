@@ -42,6 +42,10 @@ _DEFAULT_TEST_TARGET = ("www.gstatic.com", 80, "/generate_204")
 _MAX_IMPORT_BATCH = 500
 _MAX_SPEEDTEST_NODES = 200
 _SPEEDTEST_PROBE_TIMEOUT = 5.0
+#: Parallel probes per request. A dead node always waits out the whole probe
+#: timeout, so one request only finishes in a single round when the pool
+#: covers most of its nodes.
+_SPEEDTEST_WORKERS = 64
 
 #: Every action the Core Service accepts (also the Native Host allowlist).
 ACTIONS = frozenset(
@@ -681,7 +685,9 @@ class CoreService:
             verify_ports=tuple(ports),
             start_timeout=20.0,
         )
-        logger.info("speed test start: %d node(s)", len(nodes))
+        logger.info(
+            "speed test start: %d node(s), workers=%d", len(nodes), _SPEEDTEST_WORKERS
+        )
         try:
             if not manager.apply_config(config):
                 raise PerWindowError(
@@ -695,6 +701,7 @@ class CoreService:
                 port,
                 path=path,
                 timeout=_SPEEDTEST_PROBE_TIMEOUT,
+                max_workers=_SPEEDTEST_WORKERS,
             )
         finally:
             manager.stop()

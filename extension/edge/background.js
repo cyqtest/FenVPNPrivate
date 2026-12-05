@@ -97,8 +97,7 @@ async function connect() {
     await refreshFromCore();
     return { success: false, message: proxyError };
   }
-  const state = await refreshFromCore();
-  return { success: true, data: state };
+  return uiState();
 }
 
 async function disconnect() {
@@ -108,8 +107,7 @@ async function disconnect() {
     return response;
   }
   await clearProxyIfOwned();
-  const state = await refreshFromCore();
-  return { success: true, data: state };
+  return uiState();
 }
 
 async function testBrowser() {
@@ -121,30 +119,25 @@ async function testBrowser() {
 }
 
 async function selectNode(nodeId) {
-  const state = await getState();
-  const action =
-    state.settings.mode === "shared" ? "set_shared_node" : "set_browser_node";
+  // The mode comes from the cached state that refreshFromCore() keeps
+  // current; only a worker without any cache pays for a live get_state.
+  const { state } = await chrome.storage.local.get({ state: null });
+  const mode =
+    state && state.settings
+      ? state.settings.mode
+      : (await getState()).settings.mode;
+  const action = mode === "shared" ? "set_shared_node" : "set_browser_node";
   const response = await client.call(action, { node_id: nodeId });
-  if (response && response.success === true) {
-    await refreshFromCore();
-  }
-  return response;
+  return settle(response);
 }
 
 async function importSubscription(text) {
   const response = await client.call("import_subscription", { text });
-  if (response && response.success === true) {
-    await refreshFromCore();
-  }
-  return response;
+  return settle(response, response.data);
 }
 
 async function deleteNode(nodeId) {
-  const response = await client.call("delete_node", { id: nodeId });
-  if (response && response.success === true) {
-    await refreshFromCore();
-  }
-  return response;
+  return settle(await client.call("delete_node", { id: nodeId }));
 }
 
 async function testNodes(nodeIds) {
@@ -153,19 +146,17 @@ async function testNodes(nodeIds) {
 }
 
 async function deleteAllNodes() {
-  return client.call("delete_all_nodes", {});
+  const response = await client.call("delete_all_nodes", {});
+  return settle(response, response.data);
 }
 
 async function deleteNodes(ids) {
-  return client.call("delete_nodes", { ids });
+  const response = await client.call("delete_nodes", { ids });
+  return settle(response, response.data);
 }
 
 async function setRouteMode(routeMode) {
-  const response = await client.call("set_route_mode", { route_mode: routeMode });
-  if (response && response.success === true) {
-    await refreshFromCore();
-  }
-  return response;
+  return settle(await client.call("set_route_mode", { route_mode: routeMode }));
 }
 
 async function uiState() {
@@ -177,6 +168,14 @@ async function uiState() {
     proxyApplied: false,
   });
   return stored;
+}
+
+// Mutating handlers answer with the fresh UI state (plus the service's own
+// result fields) so the popup renders straight from the response; only a
+// failed action pays for a second ui-state round trip.
+async function settle(response, extra = {}) {
+  if (!response || response.success !== true) return response;
+  return { ...(await uiState()), ...extra };
 }
 
 chrome.runtime.onInstalled.addListener(() => {
