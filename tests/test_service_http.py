@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from agent.core_service import CoreService
-from agent.service_http import make_server
+from agent.service_http import make_server, should_exit_for_idle, start_idle_exit_watchdog
 
 ROOT = Path(__file__).resolve().parents[1]
 XRAY = ROOT / "Xray-windows-64" / "xray.exe"
@@ -191,3 +191,46 @@ def test_second_bind_fails_port_is_single_instance_lock(service) -> None:
             make_server(service, port=srv.server_address[1], requests_per_minute=5)
     finally:
         srv.server_close()
+
+
+def test_should_exit_for_idle_matrix() -> None:
+    assert should_exit_for_idle(connected=False, in_flight=0, idle_for=30.0, idle_seconds=30.0)
+    assert not should_exit_for_idle(connected=True, in_flight=0, idle_for=999.0, idle_seconds=30.0)
+    assert not should_exit_for_idle(connected=False, in_flight=1, idle_for=999.0, idle_seconds=30.0)
+    assert not should_exit_for_idle(connected=False, in_flight=0, idle_for=29.9, idle_seconds=30.0)
+
+
+def test_idle_exit_shuts_down_disconnected_service(service) -> None:
+    srv = make_server(service, port=_free_port())
+    stop = threading.Event()
+    start_idle_exit_watchdog(srv, service, idle_seconds=0.2, interval=0.05, stop=stop)
+    exited = threading.Event()
+
+    def serve() -> None:
+        srv.serve_forever()
+        exited.set()
+
+    threading.Thread(target=serve, daemon=True).start()
+    assert exited.wait(timeout=5), "disconnected idle service should exit by itself"
+    srv.server_close()
+    stop.set()
+
+
+def test_idle_exit_keeps_connected_service_alive(service) -> None:
+    service.storage.set_browser_profile(
+        "chrome", enabled=True, node_id=None, local_port=_free_port(), last_status="connected"
+    )
+    srv = make_server(service, port=_free_port())
+    stop = threading.Event()
+    start_idle_exit_watchdog(srv, service, idle_seconds=0.2, interval=0.05, stop=stop)
+    exited = threading.Event()
+
+    def serve() -> None:
+        srv.serve_forever()
+        exited.set()
+
+    threading.Thread(target=serve, daemon=True).start()
+    assert not exited.wait(timeout=1.0), "connected service must stay resident"
+    stop.set()
+    srv.shutdown()
+    srv.server_close()

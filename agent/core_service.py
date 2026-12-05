@@ -147,6 +147,14 @@ class CoreService:
             self.manager.stop()
             self.storage.close()
 
+    def has_enabled_browser(self) -> bool:
+        """True when any browser served by this instance is connected."""
+        return any(
+            profile.get("enabled")
+            for profile in self.storage.list_browser_profiles()
+            if profile["browser_id"] in self.browsers
+        )
+
     def handle(self, action: str, payload: Any) -> dict[str, Any]:
         """Dispatch one action and wrap the outcome in a response envelope."""
         handler = self._handlers.get(action)

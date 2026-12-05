@@ -14,7 +14,7 @@ from agent import native_registry, paths
 from agent.core_service import CoreService
 from agent.errors import PerWindowError
 from agent.logger import configure_logging, get_logger
-from agent.service_http import make_server
+from agent.service_http import IDLE_EXIT_SECONDS, make_server, start_idle_exit_watchdog
 
 logger = get_logger("agent.main")
 
@@ -97,6 +97,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         server = make_server(service, port=args.port or instance.service_port)
+        start_idle_exit_watchdog(server, service, idle_seconds=IDLE_EXIT_SECONDS, interval=2.0)
     except OSError as exc:
         logger.error(
             "cannot bind 127.0.0.1:%s (%s); another core service instance is "

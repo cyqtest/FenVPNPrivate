@@ -22,8 +22,22 @@ from agent.errors import ErrorCode
 logger = logging.getLogger(__name__)
 
 MAX_BODY_BYTES = 1_000_000
+#: Idle self-exit: when no browser of this instance is connected and no request
+#: has arrived for this long, the service exits — nothing depends on it while
+#: disconnected, and the native host re-spawns it on demand (cold start about
+#: 1.4 s, covered by the popup's progress label).
+IDLE_EXIT_SECONDS = 30.0
+_CHECK_INTERVAL_SECONDS = 2.0
 _ALLOWED_HOST_PREFIXES = ("127.0.0.1:", "localhost:")
 _ALLOWED_HOSTS = ("127.0.0.1", "localhost")
+
+
+def should_exit_for_idle(
+    *, connected: bool, in_flight: int, idle_for: float, idle_seconds: float
+) -> bool:
+    """True when the instance is disconnected, nothing is in flight and the
+    service has been idle long enough to be shut down."""
+    return (not connected) and in_flight == 0 and idle_for >= idle_seconds
 
 
 class _RateLimiter:
@@ -109,12 +123,17 @@ class ServiceHTTPRequestHandler(BaseHTTPRequestHandler):
             return
 
         service: CoreService = self.server.service  # type: ignore[attr-defined]
+        server = self.server
         try:
+            server.in_flight += 1  # type: ignore[attr-defined]
             envelope = service.handle(action, payload)
         except Exception:  # pragma: no cover - handle() wraps its own errors
             logger.exception("unhandled error for action %s", action)
             self._reject(500, ErrorCode.SERVICE_UNAVAILABLE, "internal error")
             return
+        finally:
+            server.in_flight -= 1  # type: ignore[attr-defined]
+            server.last_activity = time.monotonic()  # type: ignore[attr-defined]
 
         status = 200 if envelope.get("success") else 422
         self._respond(status, envelope)
@@ -176,7 +195,7 @@ def make_server(
     service: CoreService,
     *,
     host: str = "127.0.0.1",
-    port: int = 37651,
+    port: int = 11988,
     allowed_origins: tuple[str, ...] = (),
     requests_per_minute: int = 120,
 ) -> ThreadingHTTPServer:
@@ -195,4 +214,49 @@ def make_server(
     server.allowed_origins = tuple(allowed_origins)  # type: ignore[attr-defined]
     server.rate_limiter = _RateLimiter(requests_per_minute)  # type: ignore[attr-defined]
     server.daemon_threads = True
+    server.last_activity = time.monotonic()  # type: ignore[attr-defined]
+    server.in_flight = 0  # type: ignore[attr-defined]
     return server
+
+
+def start_idle_exit_watchdog(
+    server: ThreadingHTTPServer,
+    service: CoreService,
+    *,
+    idle_seconds: float = IDLE_EXIT_SECONDS,
+    interval: float = _CHECK_INTERVAL_SECONDS,
+    stop: threading.Event | None = None,
+) -> None:
+    """Watch for "disconnected and idle" and shut the server down.
+
+    Connected instances stay resident so their browsers recover instantly;
+    disconnected ones are re-spawned by the native host on demand (cold start
+    about 1.4 s, covered by the popup's progress label). ``stop`` lets callers
+    (tests) end the thread; production runs it as a daemon until the process
+    exits.
+    """
+    stop_event = stop or threading.Event()
+
+    def watchdog() -> None:
+        while not stop_event.is_set():
+            stop_event.wait(interval)
+            if stop_event.is_set():
+                return
+            try:
+                connected = service.has_enabled_browser()
+            except Exception:
+                logger.warning("idle-exit watchdog stops after an error", exc_info=True)
+                return
+            idle_for = time.monotonic() - server.last_activity  # type: ignore[attr-defined]
+            if not should_exit_for_idle(
+                connected=connected,
+                in_flight=server.in_flight,  # type: ignore[attr-defined]
+                idle_for=idle_for,
+                idle_seconds=idle_seconds,
+            ):
+                continue
+            logger.info("no connected browser and no request for %.0fs, exiting", idle_for)
+            server.shutdown()
+            return
+
+    threading.Thread(target=watchdog, name="perwindow-idle-exit", daemon=True).start()
