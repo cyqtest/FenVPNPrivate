@@ -38,6 +38,20 @@ def is_subscription_url(text: str) -> bool:
     return bool(_URL_RE.match(text.strip()))
 
 
+def subscription_host(url: str) -> str:
+    """Host[:port] used as the node source label in the UI.
+
+    Deliberately not the full URL: subscription paths embed credential
+    tokens, so only the host part is ever stored. Falls back to ``manual``
+    when the URL cannot be parsed.
+    """
+    try:
+        netloc = urllib.parse.urlsplit(url.strip()).netloc
+    except ValueError:
+        return "manual"
+    return netloc.rsplit("@", 1)[-1] or "manual"
+
+
 def fetch_subscription(url: str, *, timeout: float = DOWNLOAD_TIMEOUT) -> str:
     """Download a subscription body and decode it as utf-8 text."""
     logger.info("subscription download started: %s", _redact(url))

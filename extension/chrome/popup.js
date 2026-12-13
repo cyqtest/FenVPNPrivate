@@ -15,8 +15,10 @@ const els = {
   errorClose: document.getElementById("error-close"),
   serviceDot: document.getElementById("service-dot"),
   switch: document.getElementById("switch"),
+  toggleBtn: document.getElementById("toggle-btn"),
   status: document.getElementById("status"),
   node: document.getElementById("node"),
+  progress: document.getElementById("progress"),
   port: document.getElementById("port"),
   latency: document.getElementById("latency"),
   test: document.getElementById("test"),
@@ -35,8 +37,16 @@ const els = {
 let enabled = false;
 let busy = false;
 let speedResults = {}; // node_id -> {ok, latency_ms}; persisted in chrome.storage.local
+let collapsedGroups = {}; // subscription source -> true; persisted in chrome.storage.local
 let latestNodes = []; // last rendered node ids (speed test, bulk deletes)
+let lastState = null; // last rendered state (group toggles re-render without a round trip)
 let latencyNodeId = null; // node the switch-foot latency was measured on
+
+// A cold Core Service start (Native Host spawns it on the first request) takes
+// about 1.4 s and up to 20 s. Show "starting" only when the response is really
+// slow, so a warm service never flashes the label.
+const PENDING_DELAY_MS = 150;
+let pendingTimer = null;
 
 function showError(message) {
   showBar(message, false);
@@ -48,8 +58,32 @@ function showBar(message, ok) {
   els.errorBar.classList.toggle("success", !!ok);
 }
 
+function beginPending() {
+  if (pendingTimer !== null) return;
+  pendingTimer = setTimeout(() => {
+    pendingTimer = null;
+    if (busy) return; // an action already shows its own label
+    document.body.classList.add("pending");
+    els.serviceDot.className = "dot starting";
+    els.status.textContent = "正在启用中…";
+    els.progress.hidden = false;
+    els.port.hidden = true;
+  }, PENDING_DELAY_MS);
+}
+
+function endPending() {
+  if (pendingTimer !== null) {
+    clearTimeout(pendingTimer);
+    pendingTimer = null;
+  }
+  document.body.classList.remove("pending");
+  els.progress.hidden = true;
+  els.port.hidden = false;
+}
+
 function setBusy(b, label) {
   busy = b;
+  if (b) endPending(); // the action's own label wins over the generic one
   document.body.classList.toggle("busy", b);
   if (b && label) els.status.textContent = label;
 }
@@ -92,6 +126,13 @@ function sortNodes(nodes) {
   });
 }
 
+function toggleGroup(source) {
+  if (collapsedGroups[source]) delete collapsedGroups[source];
+  else collapsedGroups[source] = true;
+  chrome.storage.local.set({ collapsedGroups });
+  if (lastState) render(lastState); // pure local view change, no service round trip
+}
+
 function latencyBadge(nodeId) {
   const result = speedResults[nodeId];
   if (!result) return null;
@@ -108,6 +149,7 @@ function latencyBadge(nodeId) {
 }
 
 function render(state) {
+  lastState = state;
   const browser = state.browsers[PERWINDOW.browserId];
   const { settings, nodes } = state;
 
@@ -115,7 +157,7 @@ function render(state) {
 
   enabled = !!browser.enabled;
   els.switch.classList.toggle("on", enabled);
-  els.switch.setAttribute("aria-pressed", String(enabled));
+  els.toggleBtn.setAttribute("aria-pressed", String(enabled));
   if (!busy) els.status.textContent = enabled ? "已连接" : "未连接";
   els.port.textContent = `本地端口 ${browser.local_port}`;
   els.test.hidden = !enabled;
@@ -134,43 +176,76 @@ function render(state) {
   els.routeSmart.classList.toggle("active", settings.route_mode === "smart");
   els.routeGlobal.classList.toggle("active", settings.route_mode !== "smart");
 
-  // node list (sorted by last speed test when available)
+  // node list, grouped by subscription source; groups keep import order,
+  // nodes inside a group sort by last speed test when available
   const selectedId = settings.mode === "shared"
     ? settings.shared_node_id
     : browser.node_id;
+  const groups = new Map(); // source -> nodes
+  for (const node of nodes) {
+    const key = node.source || "manual";
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(node);
+  }
   els.nodeList.innerHTML = "";
-  for (const node of sortNodes(nodes)) {
-    const li = document.createElement("li");
-    li.className = node.id === selectedId ? "node-item selected" : "node-item";
-    li.dataset.id = node.id;
+  for (const [key, group] of groups) {
+    const collapsed = !!collapsedGroups[key];
+    const header = document.createElement("li");
+    header.className = collapsed ? "node-group collapsed" : "node-group";
+    header.dataset.source = key;
+    header.tabIndex = 0;
+    header.setAttribute("role", "button");
+    header.setAttribute("aria-expanded", String(!collapsed));
 
-    const radio = document.createElement("span");
-    radio.className = "radio";
+    const chevron = document.createElement("span");
+    chevron.className = "chevron";
+    chevron.textContent = "▸";
+    chevron.setAttribute("aria-hidden", "true");
+    const label = document.createElement("span");
+    label.className = "node-group-label";
+    escapeText(label, `${key === "manual" ? "手动导入" : key} · ${group.length}`);
+    header.append(chevron, label);
+    els.nodeList.appendChild(header);
+    if (collapsed) continue;
+    for (const node of sortNodes(group)) {
+      const selected = node.id === selectedId;
+      const li = document.createElement("li");
+      li.className = selected ? "node-item selected" : "node-item";
+      li.dataset.id = node.id;
+      li.tabIndex = 0;
+      li.setAttribute("role", "radio");
+      li.setAttribute("aria-checked", String(selected));
 
-    const info = document.createElement("span");
-    info.className = "node-info";
-    const title = document.createElement("span");
-    title.className = "node-title";
-    escapeText(title, node.name);
-    const badge = document.createElement("span");
-    badge.className = "badge";
-    escapeText(badge, node.protocol);
-    title.appendChild(badge);
-    const sub = document.createElement("span");
-    sub.className = "node-sub";
-    escapeText(sub, `${node.server}:${node.port}`);
-    info.append(title, sub);
+      const radio = document.createElement("span");
+      radio.className = "radio";
 
-    const del = document.createElement("button");
-    del.className = "del";
-    del.type = "button";
-    del.title = "删除节点";
-    del.textContent = "×";
+      const info = document.createElement("span");
+      info.className = "node-info";
+      const head = document.createElement("span");
+      head.className = "node-head";
+      const title = document.createElement("span");
+      title.className = "node-title";
+      escapeText(title, node.name);
+      const badge = document.createElement("span");
+      badge.className = "badge";
+      escapeText(badge, node.protocol);
+      head.append(title, badge);
+      const sub = document.createElement("span");
+      sub.className = "node-sub";
+      escapeText(sub, `${node.server}:${node.port}`);
+      info.append(head, sub);
 
-    const latency = latencyBadge(node.id);
-    if (latency) li.append(radio, info, latency, del);
-    else li.append(radio, info, del);
-    els.nodeList.appendChild(li);
+      const del = document.createElement("button");
+      del.className = "del";
+      del.type = "button";
+      del.title = "删除节点";
+      del.textContent = "×";
+
+      const latency = latencyBadge(node.id);
+      if (latency) li.append(radio, info, latency, del);
+      else li.append(radio, info, del);
+      els.nodeList.appendChild(li);
+    }
   }
   els.nodeCount.textContent = nodes.length ? `${nodes.length} 个` : "";
   els.speedtest.hidden = nodes.length === 0;
@@ -201,7 +276,15 @@ async function applyOrSync(data) {
 }
 
 async function refresh() {
-  const response = await send("ui-state");
+  // First request after an idle exit spawns the Core Service (Native Host
+  // waits up to 20 s). Keep a "starting" state on screen until it answers.
+  beginPending();
+  let response;
+  try {
+    response = await send("ui-state");
+  } finally {
+    endPending();
+  }
   if (!response.success) {
     els.serviceDot.className = "dot off";
     els.status.textContent = "服务未运行";
@@ -238,18 +321,8 @@ async function withBusy(label, action) {
 
 // -- events ------------------------------------------------------------------
 
-els.switch.addEventListener("click", () => {
-  withBusy(enabled ? "断开中…" : "连接中…", () => send(enabled ? "disconnect" : "connect"));
-});
-
-els.switch.addEventListener("keydown", (event) => {
-  // Only keys on the switch itself: Enter on the inner test button must
-  // keep its own action instead of toggling the connection.
-  if (event.target !== els.switch) return;
-  if (event.key === "Enter" || event.key === " ") {
-    event.preventDefault();
-    els.switch.click();
-  }
+els.toggleBtn.addEventListener("click", () => {
+  withBusy(enabled ? "断开中…" : "正在启用中…", () => send(enabled ? "disconnect" : "connect"));
 });
 
 els.routeSmart.addEventListener("click", () => {
@@ -261,6 +334,11 @@ els.routeGlobal.addEventListener("click", () => {
 });
 
 els.nodeList.addEventListener("click", async (event) => {
+  const group = event.target.closest(".node-group");
+  if (group) {
+    toggleGroup(group.dataset.source);
+    return;
+  }
   const del = event.target.closest(".del");
   const item = event.target.closest(".node-item");
   if (!item) return;
@@ -279,6 +357,21 @@ els.nodeList.addEventListener("click", async (event) => {
   } else {
     withBusy(null, () => send("selectNode", { nodeId }));
   }
+});
+
+els.nodeList.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" && event.key !== " ") return;
+  const group = event.target.closest(".node-group");
+  if (group) {
+    event.preventDefault();
+    toggleGroup(group.dataset.source);
+    return;
+  }
+  if (event.target.closest(".del")) return; // the delete button keeps its own action
+  const item = event.target.closest(".node-item");
+  if (!item) return;
+  event.preventDefault();
+  withBusy(null, () => send("selectNode", { nodeId: item.dataset.id }));
 });
 
 els.test.addEventListener("click", (event) => {
@@ -424,7 +517,8 @@ els.importUri.addEventListener("keydown", (event) => {
 
 els.errorClose.addEventListener("click", () => showBar("", false));
 
-chrome.storage.local.get({ speedResults: {} }, (stored) => {
+chrome.storage.local.get({ speedResults: {}, collapsedGroups: {} }, (stored) => {
   speedResults = stored.speedResults || {};
+  collapsedGroups = stored.collapsedGroups || {};
   refresh();
 });

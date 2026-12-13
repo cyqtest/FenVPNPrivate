@@ -19,15 +19,16 @@
     <span id="service-dot" class="dot" title="本地服务状态"></span>
   </header>
 
-  <section id="switch" class="switch off" role="button" tabindex="0" aria-pressed="false">
-    <div class="switch-row">
-      <div class="switch-main">
-        <span id="status" class="status-text">未连接</span>
+  <section id="switch" class="switch off">
+    <button id="toggle-btn" class="switch-row" type="button" aria-pressed="false">
+      <span class="switch-main">
+        <span id="status" class="status-text" role="status" aria-live="polite">未连接</span>
         <span id="node" class="node-name">未选择节点</span>
-      </div>
+      </span>
       <span id="toggle" class="toggle" aria-hidden="true"><span class="knob"></span></span>
-    </div>
+    </button>
     <div class="switch-foot">
+      <span id="progress" class="muted" hidden>正在启动本地服务…</span>
       <span id="port" class="muted"></span>
       <span id="latency" class="latency" hidden></span>
       <button id="test" class="mini-btn" hidden>测速</button>
@@ -44,8 +45,8 @@
         <button id="clear-nodes" class="mini-btn" type="button" hidden>清空</button>
       </span>
     </div>
-    <ul id="node-list" class="node-list"></ul>
-    <div id="nodes-empty" class="empty" hidden>
+    <ul id="node-list" class="node-list" role="radiogroup" aria-label="节点列表"></ul>
+    <div id="nodes-empty" class="empty">
       还没有节点。在下方粘贴 <code>vless://</code> 或 <code>vmess://</code> 链接即可添加。
     </div>
     <div class="import">

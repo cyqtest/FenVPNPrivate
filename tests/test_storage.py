@@ -103,6 +103,67 @@ def test_migration_adds_route_mode_to_legacy_db(tmp_path) -> None:
         }
 
 
+def test_node_source_roundtrip(tmp_path) -> None:
+    import dataclasses
+
+    node = dataclasses.replace(
+        parse_node_uri(VLESS, node_id="n1"), source="sub.example.com"
+    )
+    with Storage(tmp_path / "perwindow.db") as db:
+        db.add_node(node)
+        assert db.get_node("n1") == node
+        assert db.list_nodes() == [node]
+
+
+def test_migration_adds_source_to_v1_db(tmp_path) -> None:
+    import json
+    import sqlite3
+
+    db_path = tmp_path / "v1.db"
+    conn = sqlite3.connect(db_path)
+    conn.executescript(
+        """
+        CREATE TABLE app_settings (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            mode TEXT NOT NULL DEFAULT 'shared',
+            shared_node_id TEXT,
+            route_mode TEXT NOT NULL DEFAULT 'global',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        INSERT INTO app_settings (id, mode, shared_node_id, route_mode, created_at, updated_at)
+        VALUES (1, 'shared', NULL, 'global', 't0', 't0');
+        CREATE TABLE nodes (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            protocol TEXT NOT NULL,
+            server TEXT NOT NULL,
+            port INTEGER NOT NULL,
+            outbound_json_encrypted BLOB NOT NULL,
+            enabled INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        INSERT INTO nodes (
+            id, name, protocol, server, port, outbound_json_encrypted,
+            enabled, created_at, updated_at
+        ) VALUES (
+            'n1', 'Legacy', 'vless', '203.0.113.10', 443, x'7b7d', 1, 't0', 't0'
+        );
+        """
+    )
+    conn.execute("PRAGMA user_version = 1")
+    conn.commit()
+    conn.close()
+
+    # Identity protect/unprotect: the hand-inserted outbound stays plaintext.
+    with Storage(db_path, protect=lambda b: b, unprotect=lambda b: b) as db:
+        node = db.get_node("n1")
+        assert node is not None
+        assert node.source == "manual"
+        assert node.outbound == {}
+
+
 def test_browser_profile_upsert(tmp_path) -> None:
     with Storage(tmp_path / "perwindow.db") as db:
         assert db.list_browser_profiles() == []

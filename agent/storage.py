@@ -18,7 +18,7 @@ from agent import security
 from agent.errors import ErrorCode, PerWindowError
 from agent.models import Node
 
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
 _MODES = ("shared", "independent")
 _ROUTE_MODES = ("global", "smart")
 
@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS nodes (
     port INTEGER NOT NULL,
     outbound_json_encrypted BLOB NOT NULL,
     enabled INTEGER NOT NULL DEFAULT 1,
+    source TEXT NOT NULL DEFAULT 'manual',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -106,7 +107,15 @@ class Storage:
                 )
             except sqlite3.OperationalError:
                 pass
-            self._conn.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+        if version < 2:
+            # Node subscription origin (URL host or "manual"); same pattern.
+            try:
+                self._conn.execute(
+                    "ALTER TABLE nodes ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'"
+                )
+            except sqlite3.OperationalError:
+                pass
+        self._conn.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
         self._conn.commit()
 
     def close(self) -> None:
@@ -132,6 +141,7 @@ class Storage:
             server=row["server"],
             port=row["port"],
             outbound=outbound,
+            source=row["source"],
         )
 
     def add_node(self, node: Node) -> None:
@@ -139,8 +149,8 @@ class Storage:
         try:
             self._conn.execute(
                 "INSERT INTO nodes"
-                " (id, name, protocol, server, port, outbound_json_encrypted, enabled, created_at, updated_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)",
+                " (id, name, protocol, server, port, outbound_json_encrypted, enabled, source, created_at, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)",
                 (
                     node.id,
                     node.name,
@@ -148,6 +158,7 @@ class Storage:
                     node.server,
                     node.port,
                     self._encode_outbound(node),
+                    node.source,
                     now,
                     now,
                 ),

@@ -7,7 +7,8 @@
   --border: #e3e6ee;
   --text: #1f2430;
   --muted: #5b6270;
-  --faint: #9aa1ae;
+  /* Secondary text must clear 4.5:1 on both --bg and --card. */
+  --faint: #676e7c;
   --accent: #2464eb;
   --accent-soft: #e8effd;
   --ok: #0d8a4f;
@@ -16,7 +17,12 @@
   --warn-soft: #faf3e0;
   --err: #c23934;
   --err-soft: #fbecec;
-  --knob: #b9c0cc;
+  /* Text-on-soft-background variants (AA at 10-16px). */
+  --ok-text: #0a6b3d;
+  --warn-text: #8a5c07;
+  --err-text: #b03029;
+  /* Control boundaries (toggle track, radio ring): >=3:1 on --card. */
+  --knob: #6b7585;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -27,7 +33,7 @@
     --border: #2e323e;
     --text: #e8eaf0;
     --muted: #9aa1ae;
-    --faint: #6b7280;
+    --faint: #9aa1ae;
     --accent: #4c84ff;
     --accent-soft: #1c2c4f;
     --ok: #34c07c;
@@ -36,7 +42,10 @@
     --warn-soft: #332a14;
     --err: #e06c62;
     --err-soft: #321d1d;
-    --knob: #3a3f4d;
+    --ok-text: #34c07c;
+    --warn-text: #e0a93e;
+    --err-text: #e06c62;
+    --knob: #6b7585;
   }
 }
 
@@ -140,6 +149,17 @@ body {
   background: var(--err);
 }
 
+/* Core service / Xray is starting: pulse until the first response lands. */
+.dot.starting {
+  background: var(--accent);
+  animation: dot-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes dot-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
 /* -- connect switch --------------------------------------------------------- */
 
 .switch {
@@ -148,7 +168,6 @@ body {
   border-radius: 10px;
   padding: 11px 12px 8px;
   margin-bottom: 10px;
-  cursor: pointer;
   transition: border-color 0.15s;
 }
 
@@ -166,6 +185,15 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  /* Real <button>: reset UA chrome so it reads as the card's top row. */
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
 .switch-main {
@@ -182,7 +210,7 @@ body {
 }
 
 .switch.on .status-text {
-  color: var(--ok);
+  color: var(--ok-text);
 }
 
 .node-name {
@@ -255,7 +283,7 @@ body {
   margin-left: auto;
   font-size: 11px;
   font-weight: 600;
-  color: var(--ok);
+  color: var(--ok-text);
 }
 
 .latency + .mini-btn {
@@ -324,6 +352,44 @@ body {
   overflow-y: auto;
 }
 
+/* Subscription group header inside the node list: a full-row toggle that
+   collapses its .node-item siblings (JS swaps aria-expanded / .collapsed). */
+.node-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 9px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+  user-select: none;
+}
+
+.node-group:hover,
+.node-group:focus-visible {
+  background: var(--card-hover);
+}
+
+.node-group .chevron {
+  flex: none;
+  font-size: 10px;
+  color: var(--muted);
+  transition: transform 0.15s ease;
+}
+
+.node-group:not(.collapsed) .chevron {
+  transform: rotate(90deg);
+}
+
+.node-group .node-group-label {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .node-item {
   display: flex;
   align-items: center;
@@ -370,7 +436,18 @@ body {
   gap: 1px;
 }
 
+/* Name and protocol badge share a row; only the name is ellipsized, so the
+   badge never gets clipped by a long node name. */
+.node-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .node-title {
+  flex: 0 1 auto;
+  min-width: 0;
   font-size: 12.5px;
   white-space: nowrap;
   overflow: hidden;
@@ -378,8 +455,7 @@ body {
 }
 
 .badge {
-  display: inline-block;
-  margin-left: 6px;
+  flex: none;
   padding: 0 5px;
   border-radius: 4px;
   background: var(--card-hover);
@@ -387,7 +463,6 @@ body {
   color: var(--muted);
   font-size: 10px;
   line-height: 15px;
-  vertical-align: 1px;
   text-transform: uppercase;
 }
 
@@ -422,18 +497,18 @@ body {
 }
 
 .latency-badge.good {
-  color: var(--ok);
+  color: var(--ok-text);
   background: var(--ok-soft);
 }
 
 .latency-badge.mid {
-  color: var(--warn);
+  color: var(--warn-text);
   background: var(--warn-soft);
 }
 
 .latency-badge.slow,
 .latency-badge.dead {
-  color: var(--err);
+  color: var(--err-text);
   background: var(--err-soft);
 }
 
@@ -536,4 +611,29 @@ body.busy .import,
 body.busy .advanced {
   opacity: 0.55;
   pointer-events: none;
+}
+
+/* -- starting state ------------------------------------------------------------ */
+
+/* The core service is being spawned: no second request may queue up. */
+body.pending .switch {
+  pointer-events: none;
+}
+
+/* -- focus & motion ------------------------------------------------------------ */
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.node-item:focus-visible {
+  background: var(--card-hover);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
 }

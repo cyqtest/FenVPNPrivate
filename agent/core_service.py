@@ -30,6 +30,7 @@ from agent.subscription import (
     fetch_subscription,
     is_subscription_url,
     parse_subscription,
+    subscription_host,
 )
 from agent.xray_manager import XrayManager
 
@@ -236,6 +237,7 @@ class CoreService:
             "protocol": node.protocol,
             "server": node.server,
             "port": node.port,
+            "source": node.source,
         }
 
     def _resolve_node_for_browser(
@@ -388,15 +390,22 @@ class CoreService:
                 f"subscription too large: over {MAX_SUBSCRIPTION_BYTES} bytes",
             )
         downloaded = is_subscription_url(text)
+        origin = subscription_host(text) if downloaded else "manual"
         if downloaded:
             text = fetch_subscription(text)
         nodes, failed, source = parse_subscription(text)
-        return self._commit_import(nodes, failed, source="url" if downloaded else source)
+        return self._commit_import(
+            nodes, failed, source="url" if downloaded else source, origin=origin
+        )
 
     def _commit_import(
-        self, nodes: list[Node], failed: int, *, source: str
+        self, nodes: list[Node], failed: int, *, source: str, origin: str = "manual"
     ) -> dict[str, Any]:
-        """Dedupe, store, sync the config once, and roll back on failure."""
+        """Dedupe, store, sync the config once, and roll back on failure.
+
+        ``origin`` is the subscription label stamped on every added node
+        (URL host or "manual"); duplicates keep their original source.
+        """
         existing = {self._node_identity(node) for node in self.storage.list_nodes()}
         seen: set[tuple[str, str, int, str]] = set()
         to_add: list[Node] = []
@@ -416,7 +425,7 @@ class CoreService:
             return {"added": 0, "skipped": skipped, "failed": failed, "source": source}
 
         for node in to_add:
-            self.storage.add_node(node)
+            self.storage.add_node(replace(node, source=origin))
         try:
             self._sync_xray()
         except PerWindowError:

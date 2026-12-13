@@ -12,6 +12,7 @@ from agent.subscription import (
     fetch_subscription,
     is_subscription_url,
     parse_subscription,
+    subscription_host,
 )
 
 CLASH_YAML = """\
@@ -214,6 +215,14 @@ def test_is_subscription_url() -> None:
     assert not is_subscription_url("https://example.com/a\nhttps://example.com/b")
     assert not is_subscription_url("ftp://example.com/sub")
     assert not is_subscription_url(CLASH_YAML)
+
+
+def test_subscription_host_strips_token_paths() -> None:
+    assert subscription_host("http://sub.example.com/sub/SECRET-TOKEN") == "sub.example.com"
+    assert subscription_host("http://sub.example.com:8443/token") == "sub.example.com:8443"
+    assert subscription_host("http://user:pass@sub.example.com/p") == "sub.example.com"
+    assert subscription_host("  https://example.com/sub \n") == "example.com"
+    assert subscription_host("http://[::1") == "manual"
 
 
 def test_fetch_subscription_ok(sub_port) -> None:

@@ -30,6 +30,10 @@ VLESS_JP = (
     "vless://22222222-2222-2222-2222-222222222222@203.0.113.20:443"
     "?encryption=none&security=tls&type=tcp#JP"
 )
+VLESS_DE = (
+    "vless://33333333-3333-3333-3333-333333333333@203.0.113.30:443"
+    "?encryption=none&security=tls&type=tcp#DE"
+)
 
 CLASH_SUB = """\
 proxies:
@@ -138,7 +142,8 @@ def test_import_node_and_state_shape(service) -> None:
 
     state = service.handle("get_state", {})["data"]
     assert len(state["nodes"]) == 1
-    assert set(state["nodes"][0]) == {"id", "name", "protocol", "server", "port"}
+    assert set(state["nodes"][0]) == {"id", "name", "protocol", "server", "port", "source"}
+    assert state["nodes"][0]["source"] == "manual"
     assert state["browsers"]["chrome"]["enabled"] is False
     assert state["settings"]["route_mode"] == "global"
     assert state["xray"]["running"] is False
@@ -308,6 +313,7 @@ def test_import_subscription_clash(service) -> None:
 
     state = service.handle("get_state", {})["data"]
     assert {node["name"] for node in state["nodes"]} == {"A", "B"}
+    assert {node["source"] for node in state["nodes"]} == {"manual"}
     stored = {node.name: node for node in service.storage.list_nodes()}
     stream = stored["A"].outbound["streamSettings"]
     assert stream["security"] == "tls"
@@ -331,7 +337,25 @@ def test_import_subscription_from_url(service, sub_port) -> None:
     assert envelope["success"] is True, envelope
     assert envelope["data"]["added"] == 2
     assert envelope["data"]["source"] == "url"
-    assert len(service.handle("get_state", {})["data"]["nodes"]) == 2
+    state = service.handle("get_state", {})["data"]
+    assert len(state["nodes"]) == 2
+    # The source label is the URL host only: paths may embed credential tokens.
+    assert {node["source"] for node in state["nodes"]} == {f"127.0.0.1:{sub_port}"}
+
+
+def test_import_sources_distinguish_subscriptions(service, sub_port) -> None:
+    _SubHandler.body = CLASH_SUB.encode()
+    service.handle(
+        "import_subscription", {"text": f"http://127.0.0.1:{sub_port}/sub"}
+    )
+    service.handle("import_node", {"uri": VLESS_DE})
+    state = service.handle("get_state", {})["data"]
+    sources = {node["name"]: node["source"] for node in state["nodes"]}
+    assert sources == {
+        "A": f"127.0.0.1:{sub_port}",
+        "B": f"127.0.0.1:{sub_port}",
+        "DE": "manual",
+    }
 
 
 def test_import_subscription_validates_payload(service) -> None:

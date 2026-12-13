@@ -16,6 +16,10 @@ class Node:
     server: str
     port: int
     outbound: dict[str, Any] = field(default_factory=dict)
+    #: Subscription origin shown in the UI: URL host, or "manual" for
+    # single-node imports and pasted content (never the full URL, which
+    # embeds credential tokens).
+    source: str = "manual"
 
     def __post_init__(self) -> None:
         if not self.id:
