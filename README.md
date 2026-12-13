@@ -11,12 +11,11 @@ Edge   → 日本节点      两浏览器同时在线，出口 IP 各自独立�
 
 ---
 
-## 📦 下载便携包（大多数用户从这里开始）
+## 📦 下载便携包
 
-免安装便携包：**`dist/PerWindow-Portable-v0.9.9.zip`**（35.7 MB，内置 Xray 内核，
-无需 Python 环境，解压即用）。
+免安装便携包位于仓库 **`dist/*.zip`**（内置 Xray 内核，无需 Python 环境，解压即用）。
 
-完整性校验（SHA-256）：
+当前版本 `PerWindow-Portable-v0.9.9.zip` 的完整性校验（SHA-256）：
 
 ```
 A7E3341253923592B1AE732926AF362ABB05011C20AFAC6075D9515D652EC293
