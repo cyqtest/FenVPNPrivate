@@ -30,3 +30,8 @@ dist/
 build/pyinstaller/
 build/extension-keys/
 *.spec
+
+# Local-only: real subscription, design docs, AI agent rules
+CFNext.txt
+分窗VPN开发计划.md
+AGENTS.md
