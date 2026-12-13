@@ -21,47 +21,74 @@ Edge   → 日本节点      两浏览器同时在线，出口 IP 各自独立�
 A7E3341253923592B1AE732926AF362ABB05011C20AFAC6075D9515D652EC293
 ```
 
-### 快速开始
+### 使用步骤
 
-1. **解压**到任意目录（建议路径不含中文）；
-2. 双击 **`分窗代理-启动.cmd`**：自动注册 Native Messaging 宿主
-   （当前用户级、免管理员；服务在扩展首次连接时按需自动启动）；
-3. **加载扩展**（开发者模式 → 加载已解压的扩展程序，选子目录而非 `extension` 本身）：
-   - Chrome：选择 `extension\chrome`
-   - Edge：选择 `extension\edge`
-4. 点击工具栏「分窗代理」图标 → **导入**框粘贴 `vless://` / `vmess://` 链接、
-   Base64 订阅内容或订阅 URL → 点选节点 → 打开顶部连接开关。
+解压到任意目录（建议路径不含中文），然后按下面四步操作。
 
-核对扩展 ID（内置固定密钥，任何机器上加载都相同，须与浏览器显示的一致）：
+#### 第 1 步：规划你要开启的浏览器出口（不需要就跳过）
 
-| 浏览器 | 扩展目录 | 扩展 ID |
+包内 `instances.json` 已默认配好 4 个浏览器实例：
+
+| 实例 id | 对应浏览器 | 本地 SOCKS 端口 |
 |---|---|---|
-| 系统 Chrome | `extension\chrome` | `kpeebmgeingaflmmcahkfajhnnncmbfc` |
-| 系统 Edge | `extension\edge` | `fnoichlcijnfaggamomhciamjiebbpma` |
+| `chrome` | 系统 Chrome | 11888 |
+| `chrome-b` | Chrome 的第二个配置（如 ChromeGo） | 11889 |
+| `edge` | 系统 Edge | 11890 |
+| `edge-b` | Edge 的第二个配置 | 11891 |
 
-### 日常使用
+- **只用系统 Chrome 和 Edge**：不用改任何东西，直接去第 2 步；
+- **想要更多或更少出口**：用记事本打开 `instances.json`，照现有格式增删行：
+  - `id`：小写字母、数字、连字符（它会同时用作扩展目录名和数据目录名）；
+  - `browser`：填 `chrome` 或 `edge`；
+  - `socks_port` / `service_port`：不能与其他行重复（新行按 11892 / 11992 顺序往下排）；
+- **在第二个配置里使用的前提**：同一浏览器的两个配置必须用各自的独立
+  user-data-dir（例如 ChromeGo 自带 `--user-data-dir=...` 启动参数）。
 
-- **一键测速**：并行测试全部节点延迟，按速度排序，点选最快的即可；
-- **删除节点**：点节点行旁的 `×` 删除单个，「清空」删除全部；
-- **换节点**：直接点选另一个节点，无需断开重连。
+#### 第 2 步：运行启动脚本
 
-### 同一浏览器要第二个独立出口？
+双击包根目录的 **`分窗代理-启动.cmd`**，它会自动完成两件事：
 
-例如系统 Chrome 和 ChromeGo（独立配置目录）各自走不同节点：
+1. 注册 Native Messaging 宿主（当前用户级，免管理员）；
+2. 按 `instances.json` 的每一行，自动生成对应的扩展目录 `extension\<id>\`。
 
-1. 用记事本编辑包根目录的 `instances.json`，照现有格式加一行：
+完成后 `extension\` 下每个实例 id 都有对应子目录即成功。
+以后把包移动到新位置，重新双击一次启动脚本即可自动纠正。
 
-   ```json
-   { "id": "chrome-b", "browser": "chrome",
-     "host_name": "com.perwindow.chrome.b", "socks_port": 11889, "service_port": 11989 }
-   ```
+#### 第 3 步：在每个浏览器里安装扩展
 
-2. 重新双击 `分窗代理-启动.cmd`，`extension\chrome-b\` 会自动生成；
-3. 在第二个浏览器配置里加载 `extension\chrome-b\`
-   （同品牌扩展 ID 相同，必须各用各的浏览器配置目录）。
+打开对应浏览器，地址栏进入扩展管理页 → 开启右上角「开发者模式」→
+点「加载已解压的扩展程序」→ 选择 `extension\<id>\` 子目录：
 
-每个实例的节点库、订阅、连接状态**完全隔离**，互不可见。
-端口规则：SOCKS = `11888 + 序号`、服务 = `11988 + 序号`，已避开 v2rayN、Clash 常用端口。
+| 浏览器 | 扩展管理页地址 | 选择目录 |
+|---|---|---|
+| Chrome | `chrome://extensions` | `extension\chrome`（第二个配置选 `extension\chrome-b`） |
+| Edge | `edge://extensions` | `extension\edge`（第二个配置选 `extension\edge-b`） |
+
+⚠ 一定要选**子目录**，不要选 `extension` 目录本身——`manifest.json` 在子目录里，
+选错会报「清单文件缺失或不可读取」。
+
+安装后核对扩展 ID（内置固定密钥，任何机器上加载都相同，须与浏览器显示的一致）：
+
+| 品牌 | 扩展 ID |
+|---|---|
+| Chrome（`chrome` 与 `chrome-b` 相同） | `kpeebmgeingaflmmcahkfajhnnncmbfc` |
+| Edge（`edge` 与 `edge-b` 相同） | `fnoichlcijnfaggamomhciamjiebbpma` |
+
+同一品牌的扩展 ID 相同，所以**同一个浏览器配置里只能加载其中一个**。
+
+#### 第 4 步：导入节点、连接
+
+点击浏览器工具栏的「分窗代理」图标：
+
+1. 在「导入」框粘贴任意一种内容：`vless://` / `vmess://` 节点链接、整段 Base64
+   订阅内容、订阅 URL 或 Clash/Mihomo YAML——一次导入全部节点，自动跳过重复；
+2. 点选一个节点；
+3. 打开顶部大开关连接。「一键测速」会并行测试全部节点延迟并按速度排序；
+   点节点行旁的 `×` 删除单个节点，「清空」删除全部。
+
+**每个浏览器实例各自导入自己的节点**——节点库、订阅、连接状态按实例完全隔离，
+互不可见。端口规则：SOCKS = `11888 + 序号`、服务 = `11988 + 序号`，
+已避开 v2rayN、Clash 常用端口。
 
 ### 数据与日志位置
 
