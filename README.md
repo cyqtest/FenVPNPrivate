@@ -99,6 +99,30 @@ venv\Scripts\python -m pytest
 测试覆盖协议解析、配置生成、存储、订阅导入、服务 HTTP 接口、
 Native Host、路径与进程工具等模块。
 
+## 下载便携包
+
+免安装便携包随仓库分发：**`dist/PerWindow-Portable-v0.9.9.zip`**（35.7 MB，含 Xray 内核，
+无需 Python 环境）。
+
+完整性校验（SHA-256）：
+
+```
+A7E3341253923592B1AE732926AF362ABB05011C20AFAC6075D9515D652EC293
+```
+
+快速开始：
+
+1. 解压到任意目录（建议路径不含中文）；
+2. 双击 **`分窗代理-启动.cmd`**：自动注册 Native Messaging 宿主
+   （当前用户级，免管理员，服务按需自动启动）；
+3. 在浏览器加载扩展：Chrome 选 `extension\chrome`，Edge 选 `extension\edge`
+   （开发者模式 → 加载已解压的扩展程序，选子目录而非 `extension` 本身）;
+4. 点击工具栏「分窗代理」图标：导入节点 → 选中节点 → 打开连接开关。
+
+同一浏览器需要第二个独立出口（如 ChromeGo）时，编辑 `instances.json` 加一行后
+重新运行启动脚本，对应扩展目录会自动生成。详细说明、换机迁移与卸载步骤见包内
+`README-Portable.md`。
+
 ## 便携打包
 
 ```bat

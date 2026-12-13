@@ -26,7 +26,8 @@ logs/
 .agent-test/
 
 # Build artifacts and secrets
-dist/
+dist/*
+!dist/PerWindow-Portable-*.zip
 build/pyinstaller/
 build/extension-keys/
 *.spec
