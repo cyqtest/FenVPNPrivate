@@ -67,14 +67,8 @@ A7E3341253923592B1AE732926AF362ABB05011C20AFAC6075D9515D652EC293
 ⚠ 一定要选**子目录**，不要选 `extension` 目录本身——`manifest.json` 在子目录里，
 选错会报「清单文件缺失或不可读取」。
 
-安装后核对扩展 ID（内置固定密钥，任何机器上加载都相同，须与浏览器显示的一致）：
-
-| 品牌 | 扩展 ID |
-|---|---|
-| Chrome（`chrome` 与 `chrome-b` 相同） | `kpeebmgeingaflmmcahkfajhnnncmbfc` |
-| Edge（`edge` 与 `edge-b` 相同） | `fnoichlcijnfaggamomhciamjiebbpma` |
-
-同一品牌的扩展 ID 相同，所以**同一个浏览器配置里只能加载其中一个**。
+同一品牌的扩展 ID 相同，所以**同一个浏览器配置里只能加载其中一个**
+（例如 `chrome` 与 `chrome-b` 二选一）。
 
 #### 第 4 步：导入节点、连接
 
