@@ -207,3 +207,33 @@ def test_operation_logs_order_and_fields(tmp_path) -> None:
         assert logs[0]["operation"] == "set_mode"
         assert logs[0]["message"] == "bad mode"
         assert logs[-1]["operation"] == "connect_browser"
+
+
+def test_subscription_crud_upsert_and_persistence(tmp_path) -> None:
+    url = "https://sub.example.com/token/abcdef"
+    db_path = tmp_path / "perwindow.db"
+
+    with Storage(db_path) as db:
+        assert db.list_subscription_sources() == []
+        assert db.get_subscription("sub.example.com") is None
+
+        db.upsert_subscription("sub.example.com", url=url)
+        assert db.get_subscription("sub.example.com") == url
+        assert db.list_subscription_sources() == ["sub.example.com"]
+
+        # Same source label replaces the URL instead of adding a row.
+        db.upsert_subscription("sub.example.com", url=url + "2")
+        assert db.get_subscription("sub.example.com") == url + "2"
+        assert db.list_subscription_sources() == ["sub.example.com"]
+
+        db.upsert_subscription("other.example.com", url=url)
+        assert db.list_subscription_sources() == ["other.example.com", "sub.example.com"]
+
+    # The URL survives restarts but only as ciphertext on disk.
+    with Storage(db_path) as db:
+        assert db.get_subscription("sub.example.com") == url + "2"
+        assert url.encode("utf-8") not in db_path.read_bytes()
+
+        db.delete_subscription("sub.example.com")
+        assert db.get_subscription("sub.example.com") is None
+        assert db.list_subscription_sources() == ["other.example.com"]

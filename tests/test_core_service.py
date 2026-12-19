@@ -60,6 +60,34 @@ proxies:
     servername: two.example.com
 """
 
+#: Second refresh of the same subscription: B keeps its identity (normal
+#: refresh), A is gone, C is new. Servers/uuids stay clear of VLESS_DE so the
+#: manual group never collides on the dedupe identity.
+CLASH_SUB_V2 = """\
+proxies:
+  - name: "B2"
+    type: vless
+    server: 203.0.113.20
+    port: 443
+    uuid: 22222222-2222-2222-2222-222222222222
+    network: ws
+    tls: true
+    skip-cert-verify: true
+    servername: example.com
+    ws-opts:
+      path: /p
+      headers:
+        Host: example.com
+  - name: "C"
+    type: vless
+    server: 203.0.113.40
+    port: 443
+    uuid: 44444444-4444-4444-4444-444444444444
+    network: tcp
+    tls: true
+    servername: four.example.com
+"""
+
 
 class _Target204(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
@@ -468,6 +496,114 @@ def test_delete_all_nodes_releases_assignments(service) -> None:
     # Nothing left: deleting again reports zero, not an error.
     again = service.handle("delete_all_nodes", {})
     assert again["data"]["deleted"] == 0
+
+
+def test_delete_source_nodes_releases_usage_and_keeps_other_groups(
+    service, sub_port
+) -> None:
+    source = f"127.0.0.1:{sub_port}"
+    _SubHandler.body = CLASH_SUB.encode()
+    service.handle("import_subscription", {"text": f"http://127.0.0.1:{sub_port}/sub"})
+    de = service.handle("import_node", {"uri": VLESS_DE})["data"]
+    state = service.handle("get_state", {})["data"]
+    sub_ids = {node["id"] for node in state["nodes"] if node["source"] == source}
+    service.handle("set_shared_node", {"node_id": sorted(sub_ids)[0]})
+    assert service.handle("connect_browser", {"browser": "chrome"})["success"] is True
+
+    envelope = service.handle("delete_source_nodes", {"source": source})
+    assert envelope["success"] is True, envelope
+    assert set(envelope["data"]["deleted"]) == sub_ids
+
+    state = service.handle("get_state", {})["data"]
+    assert {node["id"] for node in state["nodes"]} == {de["id"]}
+    # In-use nodes were released, not preserved.
+    assert state["browsers"]["chrome"]["enabled"] is False
+    assert state["browsers"]["chrome"]["node_id"] is None
+    assert state["settings"]["shared_node_id"] is None
+
+
+def test_delete_source_nodes_removes_subscription_record(service, sub_port) -> None:
+    source = f"127.0.0.1:{sub_port}"
+    _SubHandler.body = CLASH_SUB.encode()
+    service.handle("import_subscription", {"text": f"http://127.0.0.1:{sub_port}/sub"})
+    assert service.handle("get_state", {})["data"]["subscription_sources"] == [source]
+
+    assert service.handle("delete_source_nodes", {"source": source})["success"] is True
+    state = service.handle("get_state", {})["data"]
+    assert state["nodes"] == []
+    assert state["subscription_sources"] == []
+
+
+def test_delete_source_nodes_validates_payload(service) -> None:
+    assert service.handle("delete_source_nodes", {})["code"] == ErrorCode.INVALID_REQUEST
+    assert (
+        service.handle("delete_source_nodes", {"source": "   "})["code"]
+        == ErrorCode.INVALID_REQUEST
+    )
+    # Unknown source: empty result, not an error.
+    envelope = service.handle("delete_source_nodes", {"source": "no-such.example.com"})
+    assert envelope["success"] is True
+    assert envelope["data"]["deleted"] == []
+
+
+def test_import_subscription_saves_url_but_not_paste(service, sub_port) -> None:
+    source = f"127.0.0.1:{sub_port}"
+    _SubHandler.body = CLASH_SUB.encode()
+    url = f"http://127.0.0.1:{sub_port}/sub?token=secret"
+    assert service.handle("import_subscription", {"text": url})["success"] is True
+    assert service.handle("get_state", {})["data"]["subscription_sources"] == [source]
+
+    # Re-importing the same URL replaces the record, never duplicates it.
+    assert service.handle("import_subscription", {"text": url})["success"] is True
+    assert service.handle("get_state", {})["data"]["subscription_sources"] == [source]
+
+    # Pasted content has no URL to remember.
+    assert service.handle("import_subscription", {"text": CLASH_SUB})["success"] is True
+    assert service.handle("get_state", {})["data"]["subscription_sources"] == [source]
+
+
+def test_update_subscription_replaces_group(service, sub_port) -> None:
+    source = f"127.0.0.1:{sub_port}"
+    _SubHandler.body = CLASH_SUB.encode()
+    service.handle("import_subscription", {"text": f"http://127.0.0.1:{sub_port}/sub"})
+    de = service.handle("import_node", {"uri": VLESS_DE})["data"]
+
+    _SubHandler.body = CLASH_SUB_V2.encode()
+    envelope = service.handle("update_subscription", {"source": source})
+    assert envelope["success"] is True, envelope
+    assert envelope["data"]["added"] == 2
+    assert envelope["data"]["removed"] == 2
+    assert envelope["data"]["failed"] == 0
+
+    state = service.handle("get_state", {})["data"]
+    assert {node["name"] for node in state["nodes"] if node["source"] == source} == {
+        "B2",
+        "C",
+    }
+    # Other groups untouched; the saved URL survives the refresh.
+    assert de["id"] in {node["id"] for node in state["nodes"]}
+    assert state["subscription_sources"] == [source]
+
+
+def test_update_subscription_failure_keeps_old_nodes(service, sub_port) -> None:
+    source = f"127.0.0.1:{sub_port}"
+    _SubHandler.body = CLASH_SUB.encode()
+    service.handle("import_subscription", {"text": f"http://127.0.0.1:{sub_port}/sub"})
+    before = service.handle("get_state", {})["data"]
+
+    _SubHandler.body = b"not a subscription"
+    envelope = service.handle("update_subscription", {"source": source})
+    assert envelope["success"] is False
+
+    after = service.handle("get_state", {})["data"]
+    assert {node["id"] for node in after["nodes"]} == {node["id"] for node in before["nodes"]}
+    assert after["subscription_sources"] == [source]
+
+
+def test_update_subscription_without_saved_url(service) -> None:
+    envelope = service.handle("update_subscription", {"source": "no-such.example.com"})
+    assert envelope["success"] is False
+    assert envelope["code"] == ErrorCode.INVALID_REQUEST
 
 
 # -- multi-instance scope (one service instance = one browser) ------------------

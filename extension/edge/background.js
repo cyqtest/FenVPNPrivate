@@ -155,6 +155,16 @@ async function deleteNodes(ids) {
   return settle(response, response.data);
 }
 
+async function deleteNodesBySource(source) {
+  const response = await client.call("delete_source_nodes", { source });
+  return settle(response, response.data);
+}
+
+async function updateSubscription(source) {
+  const response = await client.call("update_subscription", { source });
+  return settle(response, response.data);
+}
+
 async function setRouteMode(routeMode) {
   return settle(await client.call("set_route_mode", { route_mode: routeMode }));
 }
@@ -199,6 +209,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     deleteNode: () => deleteNode(message.nodeId),
     deleteAllNodes: () => deleteAllNodes(),
     deleteNodes: () => deleteNodes(message.ids),
+    deleteNodesBySource: () => deleteNodesBySource(message.source),
+    updateSubscription: () => updateSubscription(message.source),
     setRouteMode: () => setRouteMode(message.routeMode),
   };
   const handler = handlers[message && message.type];

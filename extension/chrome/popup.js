@@ -188,6 +188,7 @@ function render(state) {
     groups.get(key).push(node);
   }
   els.nodeList.innerHTML = "";
+  const subSources = new Set(state.subscription_sources || []);
   for (const [key, group] of groups) {
     const collapsed = !!collapsedGroups[key];
     const header = document.createElement("li");
@@ -205,6 +206,22 @@ function render(state) {
     label.className = "node-group-label";
     escapeText(label, `${key === "manual" ? "手动导入" : key} · ${group.length}`);
     header.append(chevron, label);
+    // Saved subscriptions get a refresh button; every group can be dropped
+    // wholesale. Both reuse the per-node .del look, scoped via group-* classes.
+    if (subSources.has(key)) {
+      const upd = document.createElement("button");
+      upd.className = "del group-update";
+      upd.type = "button";
+      upd.title = "更新订阅";
+      upd.textContent = "↻";
+      header.append(upd);
+    }
+    const groupDel = document.createElement("button");
+    groupDel.className = "del group-del";
+    groupDel.type = "button";
+    groupDel.title = "删除整组";
+    groupDel.textContent = "×";
+    header.append(groupDel);
     els.nodeList.appendChild(header);
     if (collapsed) continue;
     for (const node of sortNodes(group)) {
@@ -336,7 +353,16 @@ els.routeGlobal.addEventListener("click", () => {
 els.nodeList.addEventListener("click", async (event) => {
   const group = event.target.closest(".node-group");
   if (group) {
-    toggleGroup(group.dataset.source);
+    const source = group.dataset.source;
+    if (event.target.closest(".group-update")) {
+      await handleUpdateSubscription(source);
+      return;
+    }
+    if (event.target.closest(".group-del")) {
+      await handleDeleteGroup(source);
+      return;
+    }
+    toggleGroup(source);
     return;
   }
   const del = event.target.closest(".del");
@@ -361,13 +387,13 @@ els.nodeList.addEventListener("click", async (event) => {
 
 els.nodeList.addEventListener("keydown", (event) => {
   if (event.key !== "Enter" && event.key !== " ") return;
+  if (event.target.closest(".del")) return; // the delete buttons keep their own action
   const group = event.target.closest(".node-group");
   if (group) {
     event.preventDefault();
     toggleGroup(group.dataset.source);
     return;
   }
-  if (event.target.closest(".del")) return; // the delete button keeps its own action
   const item = event.target.closest(".node-item");
   if (!item) return;
   event.preventDefault();
@@ -468,6 +494,57 @@ els.deleteFailed.addEventListener("click", async () => {
   showBar(parts.join("，"), true);
   await applyOrSync(response.data);
 });
+
+async function nodesOfSource(source) {
+  return (lastState ? lastState.nodes : []).filter(
+    (node) => (node.source || "manual") === source
+  );
+}
+
+async function handleDeleteGroup(source) {
+  const nodes = await nodesOfSource(source);
+  if (busy || !nodes.length) return;
+  if (
+    !window.confirm(
+      `确定删除整组 ${nodes.length} 个节点？正在使用的节点将被释放并删除，此操作不可恢复。`
+    )
+  ) {
+    return;
+  }
+  setBusy(true, "删除中…");
+  const response = await send("deleteNodesBySource", { source });
+  setBusy(false);
+  if (!response.success) {
+    showError(response.message || "删除失败");
+    return;
+  }
+  const deleted = response.data.deleted || [];
+  for (const id of deleted) delete speedResults[id];
+  chrome.storage.local.set({ speedResults });
+  showBar(`已删除 ${deleted.length} 个节点`, true);
+  await applyOrSync(response.data);
+}
+
+async function handleUpdateSubscription(source) {
+  if (busy) return;
+  setBusy(true, "更新订阅中…");
+  const response = await send("updateSubscription", { source });
+  setBusy(false);
+  if (!response.success) {
+    showError(response.message || "更新失败");
+    return;
+  }
+  // Replacement update: every previous node of the group is gone, so its
+  // speed results are stale either way.
+  for (const node of await nodesOfSource(source)) delete speedResults[node.id];
+  chrome.storage.local.set({ speedResults });
+  const { added, removed, failed } = response.data;
+  const parts = [`已更新：新增 ${added} 个`];
+  if (removed) parts.push(`移除 ${removed} 个`);
+  if (failed) parts.push(`无效 ${failed} 个`);
+  showBar(parts.join("，"), true);
+  await applyOrSync(response.data);
+}
 
 async function importNode() {
   if (busy) return;

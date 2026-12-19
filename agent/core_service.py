@@ -60,6 +60,8 @@ ACTIONS = frozenset(
         "import_nodes",
         "import_subscription",
         "delete_all_nodes",
+        "delete_source_nodes",
+        "update_subscription",
         "set_mode",
         "set_shared_node",
         "set_route_mode",
@@ -121,6 +123,8 @@ class CoreService:
             "import_nodes": self._import_nodes,
             "import_subscription": self._import_subscription,
             "delete_all_nodes": self._delete_all_nodes,
+            "delete_source_nodes": self._delete_source_nodes,
+            "update_subscription": self._update_subscription,
             "set_mode": self._set_mode,
             "set_shared_node": self._set_shared_node,
             "set_route_mode": self._set_route_mode,
@@ -327,6 +331,7 @@ class CoreService:
             "settings": settings,
             "browsers": browsers,
             "nodes": [self._node_summary(node) for node in nodes],
+            "subscription_sources": self.storage.list_subscription_sources(),
         }
 
     def _add_node(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -393,6 +398,10 @@ class CoreService:
         origin = subscription_host(text) if downloaded else "manual"
         if downloaded:
             text = fetch_subscription(text)
+            # Remember the URL so the group can be refreshed later. A host
+            # that fails to parse (origin "manual") gets no record.
+            if origin != "manual":
+                self.storage.upsert_subscription(origin, url=str(payload.get("text") or "").strip())
         nodes, failed, source = parse_subscription(text)
         return self._commit_import(
             nodes, failed, source="url" if downloaded else source, origin=origin
@@ -550,6 +559,89 @@ class CoreService:
         self._sync_xray()
         logger.info("deleted all nodes: %d", len(nodes))
         return {"deleted": len(nodes)}
+
+    def _release_nodes_usage(self, node_ids: set[str]) -> None:
+        """Disconnect browsers and clear the shared node when they use node_ids.
+
+        Used before wholesale removal (a whole source group) so the nodes can
+        actually go away instead of being skipped as in-use. Browsers riding
+        the shared node count as users too: when the shared node is in the
+        group, every connected browser follows it down.
+        """
+        settings = self.storage.get_settings()
+        shared_hit = settings["shared_node_id"] in node_ids
+        if shared_hit:
+            self.storage.set_settings(
+                mode=settings["mode"], shared_node_id=None, route_mode=settings["route_mode"]
+            )
+        for profile in self.storage.list_browser_profiles():
+            follows_shared = shared_hit and profile["enabled"]
+            if profile.get("node_id") in node_ids or follows_shared:
+                self.storage.set_browser_profile(
+                    profile["browser_id"],
+                    enabled=False,
+                    node_id=None,
+                    local_port=self.inbound_ports.get(
+                        profile["browser_id"], BROWSER_INBOUNDS[profile["browser_id"]][1]
+                    ),
+                    last_status="disconnected",
+                )
+
+    def _delete_source_nodes(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Delete every node of one source group; releases in-use nodes first.
+
+        Unlike delete_nodes, in-use nodes are released (browsers disconnected,
+        shared node cleared) instead of skipped, matching delete_all_nodes.
+        The saved subscription record, if any, is removed with the group.
+        """
+        source = str(payload.get("source") or "").strip()
+        if not source:
+            raise PerWindowError(ErrorCode.INVALID_REQUEST, "missing source")
+        nodes = [node for node in self.storage.list_nodes() if node.source == source]
+        if not nodes:
+            return {"deleted": []}
+        self._release_nodes_usage({node.id for node in nodes})
+        for node in nodes:
+            self.storage.delete_node(node.id)
+        self.storage.delete_subscription(source)
+        self._sync_xray()
+        logger.info("deleted nodes of source %s: %d", source, len(nodes))
+        return {"deleted": [node.id for node in nodes]}
+
+    def _update_subscription(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Re-download one saved subscription and replace its nodes wholesale.
+
+        The old group is only touched after the new body downloaded and
+        parsed, so any fetch/parse failure leaves the existing nodes alone.
+        """
+        source = str(payload.get("source") or "").strip()
+        if not source:
+            raise PerWindowError(ErrorCode.INVALID_REQUEST, "missing source")
+        url = self.storage.get_subscription(source)
+        if url is None:
+            raise PerWindowError(
+                ErrorCode.INVALID_REQUEST, f"no saved subscription for source: {source}"
+            )
+        text = fetch_subscription(url)
+        nodes, failed, _ = parse_subscription(text)
+        old = [node for node in self.storage.list_nodes() if node.source == source]
+        self._release_nodes_usage({node.id for node in old})
+        for node in old:
+            self.storage.delete_node(node.id)
+        result = self._commit_import(nodes, failed, source="url", origin=source)
+        logger.info(
+            "subscription updated: source=%s added=%d removed=%d failed=%d",
+            source,
+            result["added"],
+            len(old),
+            result["failed"],
+        )
+        return {
+            "added": result["added"],
+            "removed": len(old),
+            "failed": result["failed"],
+            "skipped": result["skipped"],
+        }
 
     def _set_mode(self, payload: dict[str, Any]) -> dict[str, Any]:
         mode = str(payload.get("mode") or "").strip().lower()

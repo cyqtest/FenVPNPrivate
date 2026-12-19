@@ -54,6 +54,13 @@ CREATE TABLE IF NOT EXISTS browser_profiles (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS subscriptions (
+    source TEXT PRIMARY KEY,
+    url_encrypted BLOB NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS operation_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     operation TEXT NOT NULL,
@@ -263,6 +270,39 @@ class Storage:
             " updated_at = excluded.updated_at",
             (browser_id, int(enabled), node_id, local_port, last_status, _now()),
         )
+        self._conn.commit()
+
+    # -- subscriptions -------------------------------------------------------
+    def upsert_subscription(self, source: str, *, url: str) -> None:
+        """Store or replace the subscription URL behind a source label.
+
+        The URL is encrypted like node outbounds: subscription paths embed
+        credential tokens, so only ciphertext ever touches the disk.
+        """
+        now = _now()
+        self._conn.execute(
+            "INSERT INTO subscriptions (source, url_encrypted, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?)"
+            " ON CONFLICT(source) DO UPDATE SET"
+            " url_encrypted = excluded.url_encrypted, updated_at = excluded.updated_at",
+            (source, self._protect(url.encode("utf-8")), now, now),
+        )
+        self._conn.commit()
+
+    def get_subscription(self, source: str) -> str | None:
+        row = self._conn.execute(
+            "SELECT url_encrypted FROM subscriptions WHERE source = ?", (source,)
+        ).fetchone()
+        if row is None:
+            return None
+        return self._unprotect(row["url_encrypted"]).decode("utf-8")
+
+    def list_subscription_sources(self) -> list[str]:
+        rows = self._conn.execute("SELECT source FROM subscriptions ORDER BY source").fetchall()
+        return [row["source"] for row in rows]
+
+    def delete_subscription(self, source: str) -> None:
+        self._conn.execute("DELETE FROM subscriptions WHERE source = ?", (source,))
         self._conn.commit()
 
     # -- operation logs ------------------------------------------------------
